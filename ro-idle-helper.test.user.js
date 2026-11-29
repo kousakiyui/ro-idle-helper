@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RO Idle 便利助手｜測試版
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.5.8.14
+// @version      3.5.8.15
 // @description  整合倉庫保護、跨城查價、掛機設定、背包精煉、全裝備精煉傷害標記、露天懸浮完整數值與插卡檢視及角色收支統計與個人 MVP 時刻表。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -3602,7 +3602,7 @@
 
   // 測試版診斷：預設關閉（localStorage roi-refine-diag=1 或面板開關）。只留最近 30 筆，
   // 只存布林、數字與固定階段名稱，不含玩家名稱、角色識別碼、憑證或 API 回應內容。
-  const refineBuild = '3.5.8.14-test';
+  const refineBuild = '3.5.8.15-test';
   const refineDiagLimit = 30;
   const refineDiagLog = [];
   let refineDiagStart = 0;
@@ -5438,7 +5438,7 @@
       <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:46px;height:46px;border-radius:50%;background:var(--roi-title);border:2px solid var(--roi-frame);color:var(--roi-info);align-items:center;justify-content:center;font-size:21px;cursor:move;box-shadow:0 8px 24px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:8px 10px;background:var(--roi-title);border-bottom:1px solid var(--roi-edge);font-weight:bold;color:var(--roi-title-text);cursor:move;" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.14 測試版</span>
+          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.15 測試版</span>
           <button id="ro-min-btn" style="background:var(--roi-selected);color:var(--roi-text);border:none;border-radius:5px;padding:2px 8px;cursor:pointer;font-weight:bold;">━</button>
         </div>
         <div style="display:flex;background:var(--roi-inset);border-bottom:1px solid var(--roi-edge);">
@@ -7517,11 +7517,55 @@
           if (!entry?.noMvp) record(entry?.name, timestamp(entry?.at));
         }
       }
+      for (const source of [api, snap]) recordMapSnapshot(profile, source, live);
+      const field = list?.closest('fieldset');
+      if (profile && field?.querySelector('legend')?.textContent.trim() === '地點與戰況') {
+        const mapRow = [...field.querySelectorAll('span')].find(el => el.textContent.trim() === '地圖')?.parentElement;
+        const place = mapRow?.lastElementChild?.textContent.replace(/\s/g, '');
+        for (const row of list.children) {
+          const boss = mvpBossName(row.children[0]?.textContent || '');
+          const map = schedules[boss]?.find(m => m[0].replace(/\s/g, '') === place);
+          const at = readMinute(row.children[1]?.textContent || '', Date.now());
+          if (map && at && !ambiguousMapTime(profile, boss, map[1], at))
+            remember(profile, mapKey(boss, map[1]), at);
+        }
+      }
       latestData = {profile, live, hasList:Boolean(list) || Array.isArray(snap?.mvpLastKill) || Boolean(api)};
       updateFloatingBadge(latestData);
       return latestData;
     }
 
+    function mapKey(boss, id) { return boss + '@' + id; }
+    // Native text reports only minutes. An unattributed repeat from a different map
+    // cannot confirm a second kill within the same displayed minute.
+    function ambiguousMapTime(profile, boss, id, at) {
+      const maps = schedules[boss];
+      if (!maps || maps.length < 2) return false;
+      const kills = savedKills(profile);
+      return maps.some(map => map[1] !== id &&
+        Math.floor(kills.get(mapKey(boss, map[1])) / 60000) === Math.floor(at / 60000));
+    }
+    function mapTime(kills, boss, id) {
+      return kills.get(mapKey(boss, id)) ?? (schedules[boss]?.length === 1 ? kills.get(boss) : undefined);
+    }
+    function recordMapSnapshot(profile, snap, live) {
+      if (!profile || snap?.character?.name?.trim() !== profile || !Array.isArray(snap.mvpLastKill)) return;
+      for (const entry of snap.mvpLastKill) {
+        if (entry?.noMvp || typeof entry?.name !== 'string' || (entry.mapId && entry.mapId !== snap.mapId)) continue;
+        const boss = mvpBossName(entry.name), at = timestamp(entry.at);
+        if (!at || !schedules[boss]?.some(map => map[1] === snap.mapId)) continue;
+        if (!entry.mapId && ambiguousMapTime(profile, boss, snap.mapId, at)) continue;
+        const key = mapKey(boss, snap.mapId);
+        live.set(key, Math.max(at, live.get(key) || 0));
+        remember(profile, key, at);
+      }
+    }
+    function bossTiming(name, maps, kills, now) {
+      if (!maps.length) return evaluateBoss(name, kills.get(name), [], now);
+      const order = ['window', 'passed', 'upcoming', 'unknown'];
+      return maps.map(map => evaluateBoss(name, mapTime(kills, name, map[1]), [map], now))
+        .sort((a,b) => order.indexOf(a.state) - order.indexOf(b.state) || a.sortTime - b.sortTime)[0];
+    }
     function evaluateBoss(name, at, maps, now) {
       const known = Number.isFinite(at);
       if (!known || !maps?.length) {
@@ -7584,7 +7628,7 @@
       const { kills } = displayKills(owner, live);
       let windowCount = 0;
       for (const [name, maps] of Object.entries(schedules)) {
-        const info = evaluateBoss(name, kills.get(name), maps, now);
+        const info = bossTiming(name, maps, kills, now);
         if (info.state === 'window') windowCount++;
       }
       const text = windowCount > 0 ? String(windowCount) : '';
@@ -7636,17 +7680,18 @@
       } else if (!profile && hasList) {
         results.append(node('p', '目前無法辨識角色名稱；開啟一次「統計」分頁即可依角色自動保存紀錄。', 'notice-bar'));
       } else if (!hasList && !kills.size) {
-        results.append(node('p', '尚未讀取到擊殺紀錄，請先切換至「統計」分頁一次再按「重新整理」。', 'notice-bar'));
+        results.append(node('p', '等待目前角色的地點與戰況紀錄。', 'notice-bar'));
       }
       if (storageFailed) {
         results.append(node('p', '瀏覽器目前無法寫入 localStorage，重新整理網頁後紀錄可能不會保留。', 'notice-bar warn'));
       }
 
-      const allNames = [...new Set([...kills.keys(), ...Object.keys(schedules)])];
+      const allNames = [...new Set([...[...kills.keys()].filter(key => !key.includes('@')), ...Object.keys(schedules)])];
       const items = allNames.map(name => {
-        const at = kills.get(name);
         const maps = Object.hasOwn(schedules, name) ? schedules[name] : [];
-        const evalInfo = evaluateBoss(name, at, maps, now);
+        const times = maps.map(map => mapTime(kills, name, map[1])).filter(Number.isFinite);
+        const at = times.length ? Math.max(...times) : maps.length > 1 ? undefined : kills.get(name);
+        const evalInfo = bossTiming(name, maps, kills, now);
         return { name, at, maps, ...evalInfo };
       });
 
@@ -7771,7 +7816,8 @@
               place.focus({ preventScroll: true });
             }
 
-            if (known && base != null) {
+            const at = mapTime(kills, name, id);
+            if (Number.isFinite(at) && base != null) {
               const start = at + base;
               const end = start + (variance || 0);
               const mapState = now < start ? 'upcoming' : (now <= end ? 'window' : 'passed');
@@ -7888,6 +7934,122 @@
       if (e.key === 'Escape' && isRadarOpen()) closeRadar();
     });
 
+    // One controller owns the entire rotation, including the interval between party moves.
+    function mountRotation() {
+      const details = node('details'), options = node('div');
+      details.append(node('summary', '自動輪替 MVP'), options);
+      options.style.cssText = 'max-height:28vh;overflow:auto;display:grid';
+      const choices = [];
+      for (const [boss, maps] of Object.entries(schedules)) {
+        for (const [place, id, delay] of maps) {
+          if (!(delay > 0)) continue;
+          const label = node('label'), box = node('input');
+          box.type = 'checkbox';
+          label.append(box, boss + ' · ' + place);
+          options.append(label);
+          choices.push({ boss, id, place, delay, box });
+        }
+      }
+      const control = node('button', '開始輪替'), status = node('span');
+      control.type = 'button';
+      status.setAttribute('role', 'status');
+      details.append(control, status);
+      toolbar.after(details);
+      let running = null;
+      function stop() {
+        running?.abort();
+      }
+      window.addEventListener('pagehide', stop);
+      async function run(signal, selected) {
+        const actor = Number(state.activeCharId), epoch = refineIdentityEpoch;
+        if (!(actor > 0)) throw Error('無法確認目前角色');
+        let profile = '', index = 0, target = null, prior = 0, departed = 0;
+        function check() {
+          if (signal.aborted || epoch !== refineIdentityEpoch || Number(state.activeCharId) !== actor)
+            throw Error('已停止或角色已切換');
+        }
+        while (true) {
+          check();
+          const view = await partyApiJson('/api/characters/' + actor + '?deferCatchup=1');
+          check();
+          const snap = view?.snapshot, name = snap?.character?.name?.trim();
+          if (Number(view?.characterId) !== actor || !name || (profile && profile !== name))
+            throw Error('無法核對目前角色');
+          profile = name;
+          const live = new Map();
+          if (!snap.mapId || !Array.isArray(snap.mvpLastKill) || snap.mvpLastKill.some(entry =>
+            !entry || typeof entry.name !== 'string' || (!entry.noMvp && !timestamp(entry.at)))) {
+            status.textContent = '等待完整地點與戰況紀錄';
+          } else {
+            recordMapSnapshot(profile, snap, live);
+            if (target) {
+              if (snap.mapId !== target.id) throw Error('目前地圖與輪替目標不同');
+              const at = live.get(mapKey(target.boss, target.id));
+              if (at && at > prior && at >= departed) {
+                status.textContent = '已確認擊殺 ' + target.boss + ' · ' + target.place;
+                target = null;
+              } else if (at && at < departed && Date.now() < at + target.delay) {
+                status.textContent = target.place + ' 已有討伐紀錄，等待重生';
+                target = null;
+              } else status.textContent = '等待確認擊殺 ' + target.boss + ' · ' + target.place;
+            }
+            if (!target && !document.hidden) {
+              const kills = savedKills(profile);
+              for (let offset = 0; offset < selected.length; offset++) {
+                const n = (index + offset) % selected.length, choice = selected[n];
+                const at = mapTime(kills, choice.boss, choice.id) || 0;
+                if (at && Date.now() < at + choice.delay) continue;
+                target = choice;
+                index = (n + 1) % selected.length;
+                prior = at;
+                departed = Date.now();
+                const result = await startSharedPartyMove(choice.id, message => {
+                  status.textContent = choice.place + ' · ' + message;
+                }, cancel => {
+                  if (cancel) signal.addEventListener('abort', cancel, { once:true });
+                  else if (cancelTravel) signal.removeEventListener('abort', cancelTravel);
+                  cancelTravel = cancel;
+                });
+                check();
+                if (!result.ok) throw Error('全隊移動未完成 · ' + result.lines.join('／'));
+                status.textContent = '已抵達 ' + choice.place + '，等待確認擊殺';
+                break;
+              }
+              if (!target) status.textContent = '所選地圖尚未進入重生時段';
+            }
+          }
+          await new Promise(resolve => {
+            const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
+            const timer = setTimeout(done, 10000);
+            signal.addEventListener('abort', done, { once:true });
+          });
+        }
+      }
+      let cancelTravel = null;
+      control.onclick = async () => {
+        if (running) { stop(); return; }
+        const selected = choices.filter(c => c.box.checked);
+        if (!selected.length) { status.textContent = '請先勾選目標'; return; }
+        if (!navigator.locks?.request) { status.textContent = '此瀏覽器無法鎖定輪替分頁'; return; }
+        const session = new AbortController();
+        running = session;
+        control.textContent = '停止輪替';
+        choices.forEach(c => { c.box.disabled = true; });
+        try {
+          await navigator.locks.request('roi-mvp-rotation', { ifAvailable:true }, lock => {
+            if (!lock) throw Error('另一個分頁正在輪替');
+            return run(session.signal, selected);
+          });
+        } catch (error) { status.textContent = '輪替停止 · ' + error.message; }
+        finally {
+          running = null;
+          cancelTravel = null;
+          control.textContent = '開始輪替';
+          choices.forEach(c => { c.box.disabled = false; });
+        }
+      };
+    }
+    mountRotation();
     captureBackground();
     window.setInterval(() => { if (!document.hidden) captureBackground(); }, TIMING.mvpBackground);
     document.addEventListener('visibilitychange', captureBackground);

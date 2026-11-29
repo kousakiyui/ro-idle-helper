@@ -107,7 +107,18 @@ function fixture(options) {
       return res(200, { ok: true });
     } finally { inFlight--; }
   };
-  w.eval(script);
+  if (options.rotation) {
+    const fetch = w.fetch;
+    w.fetch = async (url, init) => {
+      const response = await fetch(url, init);
+      if (!/\/api\/characters\/1\?/.test(String(url))) return response;
+      const data = await response.json();
+      Object.assign(data.snapshot, options.rotation(data.snapshot.mapId));
+      return res(200, data);
+    };
+    w.navigator.locks = { request: async (_, opts, fn) => fn({}) };
+  }
+  w.eval(options.rotation ? script.replace('setTimeout(done, 10000)', 'setTimeout(done, 10)') : script);
   const state = w.roiTestTravel.state;
   state.activeCharId = 1;
   state.myCharIds = new w.Set(options.staleRoster ? [1] : [1, 2, 3]);
@@ -118,6 +129,7 @@ function fixture(options) {
   const travel = panel.querySelector('section:has(button[hidden]) [role="status"]')?.parentElement;
   assert.ok(travel, 'MVP 移動狀態列不存在');
   return {
+    panel, players, w,
     async clickAndWait() {
       button.click();
       button.click();
@@ -144,6 +156,34 @@ async function scenario(options, label, verify) {
   finally { await sim.close(); }
 }
 (async () => {
+  let records = {}, reads = 0;
+  const rotate = fixture({ rotation: () => { reads++; return records; } });
+  try {
+    const choices = [...rotate.panel.querySelectorAll('details label')];
+    const targets = choices.filter(el => el.textContent.includes('阿特羅斯')).slice(0, 2);
+    assert.equal(targets.length, 2);
+    targets.forEach(el => { el.querySelector('input').checked = true; });
+    rotate.panel.querySelector('details button').click();
+    async function until(check) {
+      for (let i = 0; i < 200 && !check(); i++) await pause(5);
+      assert.ok(check());
+    }
+    await until(() => reads >= 2);
+    assert.equal(rotate.players[0].mapId, 'prt_fild01');
+    records = { mvpLastKill: [] };
+    await until(() => rotate.panel.querySelector('details [role=status]').textContent.includes('等待確認擊殺'));
+    assert.ok(rotate.players.every(p => p.mapId === 'ra_fild02'));
+    await pause(35);
+    assert.ok(rotate.players.every(p => p.mapId === 'ra_fild02'));
+    records = { mvpLastKill: [{ name: '阿特羅斯', at: Date.now() }] };
+    await until(() => rotate.players.every(p => p.mapId === 'ra_fild03' && p.running));
+    await pause(35);
+    const keys = Object.keys(rotate.w.localStorage);
+    assert.ok(keys.some(k => k.endsWith('阿特羅斯@ra_fild02')));
+    assert.ok(!keys.some(k => k.endsWith('阿特羅斯@ra_fild03')));
+    rotate.panel.querySelector('details button').click();
+    console.log('PASS 缺資料等待、未擊殺留圖、確認後全隊前往下一圖、同名 MVP 分圖計時');
+  } finally { await rotate.close(); }
   await scenario({}, '點 MVP 地圖一次，三名隊員都停止、換圖並在指定地圖開始掛機', r => {
     assert.match(r.text, /同帳號隊員已抵達/);
     assert.deepEqual(r.sent.map(([id, type]) => id + ':' + type), [
