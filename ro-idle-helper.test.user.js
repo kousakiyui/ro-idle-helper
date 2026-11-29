@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RO Idle 便利助手｜測試版
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.5.8.15
+// @version      3.5.8.16
 // @description  整合倉庫保護、跨城查價、掛機設定、背包精煉、全裝備精煉傷害標記、露天懸浮完整數值與插卡檢視及角色收支統計與個人 MVP 時刻表。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -3602,7 +3602,7 @@
 
   // 測試版診斷：預設關閉（localStorage roi-refine-diag=1 或面板開關）。只留最近 30 筆，
   // 只存布林、數字與固定階段名稱，不含玩家名稱、角色識別碼、憑證或 API 回應內容。
-  const refineBuild = '3.5.8.15-test';
+  const refineBuild = '3.5.8.16-test';
   const refineDiagLimit = 30;
   const refineDiagLog = [];
   let refineDiagStart = 0;
@@ -5438,7 +5438,7 @@
       <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:46px;height:46px;border-radius:50%;background:var(--roi-title);border:2px solid var(--roi-frame);color:var(--roi-info);align-items:center;justify-content:center;font-size:21px;cursor:move;box-shadow:0 8px 24px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:8px 10px;background:var(--roi-title);border-bottom:1px solid var(--roi-edge);font-weight:bold;color:var(--roi-title-text);cursor:move;" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.15 測試版</span>
+          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.16 測試版</span>
           <button id="ro-min-btn" style="background:var(--roi-selected);color:var(--roi-text);border:none;border-radius:5px;padding:2px 8px;cursor:pointer;font-weight:bold;">━</button>
         </div>
         <div style="display:flex;background:var(--roi-inset);border-bottom:1px solid var(--roi-edge);">
@@ -7483,6 +7483,30 @@
 
     let lastBackgroundAt = -Infinity;
     let latestData;
+    let serverRecords = null, serverReadBusy = false, serverReadAt = -Infinity;
+    let serverReadError = '';
+    async function refreshServerRecords() {
+      const actor = Number(state.activeCharId), epoch = refineIdentityEpoch;
+      if (!(actor > 0) || document.hidden || serverReadBusy || performance.now() - serverReadAt < 15000) return;
+      serverReadBusy = true;
+      serverReadAt = performance.now();
+      try {
+        const result = await partyApiJson('/api/characters/' + actor + '?deferCatchup=1');
+        if (Number(state.activeCharId) !== actor || refineIdentityEpoch !== epoch) return;
+        const snapshot = result?.snapshot;
+        if (Number(result?.characterId) !== actor || !snapshot?.character?.name || !snapshot.mapId ||
+            !Array.isArray(snapshot.mvpLastKill) || snapshot.mvpLastKill.some(entry =>
+              !entry || typeof entry.name !== 'string' || (!entry.noMvp && !timestamp(entry.at)))) {
+          throw Error('伺服器討伐紀錄尚未完整');
+        }
+        serverRecords = { actor, epoch, snapshot };
+        serverReadError = '';
+        const data = capture();
+        if (isRadarOpen()) render(data);
+      } catch (error) {
+        serverReadError = '即時討伐紀錄更新失敗，正在顯示先前紀錄 · ' + error.message;
+      } finally { serverReadBusy = false; }
+    }
     const findStatsList = () => [...document.querySelectorAll('ul[aria-label="MVP 最後一次擊殺"]')]
       .find((list) => visibleIgnoringAria(list) && !list.closest('[hidden],[inert],[aria-hidden="true"]'));
     function capture(list = findStatsList()) {
@@ -7530,7 +7554,25 @@
             remember(profile, mapKey(boss, map[1]), at);
         }
       }
-      latestData = {profile, live, hasList:Boolean(list) || Array.isArray(snap?.mvpLastKill) || Boolean(api)};
+      const authoritative = serverRecords?.actor === Number(state.activeCharId) &&
+        serverRecords.epoch === refineIdentityEpoch && serverRecords.snapshot.character.name.trim() === profile
+        ? serverRecords.snapshot : null;
+      if (authoritative) {
+        // Fresh authenticated data wins over another character's saved history and old Fiber props.
+        for (const entry of authoritative.mvpLastKill) {
+          if (entry.noMvp) continue;
+          const boss = mvpBossName(entry.name), at = timestamp(entry.at);
+          live.set(boss, at);
+          remember(profile, boss, at);
+          const id = entry.mapId ?? authoritative.mapId;
+          if (schedules[boss]?.some(map => map[1] === id) &&
+              (entry.mapId || !ambiguousMapTime(profile, boss, id, at))) {
+            live.set(mapKey(boss, id), at);
+            remember(profile, mapKey(boss, id), at);
+          }
+        }
+      }
+      latestData = {profile, live, hasList:Boolean(list) || Array.isArray(snap?.mvpLastKill) || Boolean(api) || Boolean(authoritative)};
       updateFloatingBadge(latestData);
       return latestData;
     }
@@ -7600,7 +7642,6 @@
 
     function displayKills(owner, live) {
       const kills = new Map(owner ? savedKills(owner) : undefined);
-      for (const [name, at] of live) kills.set(name, Math.max(kills.get(name) || 0, at));
       const sources = new Map();
       if (state.mvpMergeRoster && owner && state.chars.some(c => c.name === owner)) {
         for (const c of state.chars) {
@@ -7611,6 +7652,10 @@
             sources.set(name, c.name);
           }
         }
+      }
+      for (const [name, at] of live) {
+        kills.set(name, at);
+        sources.delete(name);
       }
       return { kills, sources };
     }
@@ -7636,6 +7681,7 @@
     }
 
     function captureBackground() {
+      void refreshServerRecords();
       const now = performance.now();
       if (now - lastBackgroundAt >= TIMING.mvpCaptureGap) {
         capture();
@@ -7670,6 +7716,9 @@
       const historical = !profile && !hasList && lastProfile;
       const owner = profile || historical;
       const { kills, sources } = displayKills(owner, live);
+
+      if (serverReadError) results.append(node('p', serverReadError, 'notice-bar warn'));
+      results.append(node('p', '即時紀錄以伺服器回應為準；尚未讀取的地圖顯示各角色本機快取，歷史筆數可能不同。', 'notice-bar'));
 
       meta.textContent = historical
         ? `角色：${owner}（本機離線紀錄）`
@@ -7901,6 +7950,7 @@
     const positionPanel = draggable(panel, header);
     function openRadar() {
       if (isRadarOpen()) return;
+      void refreshServerRecords();
       panel.hidden = false;
       panel.setAttribute('open', '');
       open.setAttribute('aria-expanded', 'true');
@@ -7920,7 +7970,7 @@
       e.stopPropagation();
       toggleRadar();
     };
-    refresh.onclick = () => render();
+    refresh.onclick = () => { void refreshServerRecords(); render(); };
 
     document.addEventListener('pointerdown', (e) => {
       if (!isRadarOpen()) return;

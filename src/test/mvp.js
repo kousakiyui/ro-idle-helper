@@ -855,6 +855,30 @@
 
     let lastBackgroundAt = -Infinity;
     let latestData;
+    let serverRecords = null, serverReadBusy = false, serverReadAt = -Infinity;
+    let serverReadError = '';
+    async function refreshServerRecords() {
+      const actor = Number(state.activeCharId), epoch = refineIdentityEpoch;
+      if (!(actor > 0) || document.hidden || serverReadBusy || performance.now() - serverReadAt < 15000) return;
+      serverReadBusy = true;
+      serverReadAt = performance.now();
+      try {
+        const result = await partyApiJson('/api/characters/' + actor + '?deferCatchup=1');
+        if (Number(state.activeCharId) !== actor || refineIdentityEpoch !== epoch) return;
+        const snapshot = result?.snapshot;
+        if (Number(result?.characterId) !== actor || !snapshot?.character?.name || !snapshot.mapId ||
+            !Array.isArray(snapshot.mvpLastKill) || snapshot.mvpLastKill.some(entry =>
+              !entry || typeof entry.name !== 'string' || (!entry.noMvp && !timestamp(entry.at)))) {
+          throw Error('伺服器討伐紀錄尚未完整');
+        }
+        serverRecords = { actor, epoch, snapshot };
+        serverReadError = '';
+        const data = capture();
+        if (isRadarOpen()) render(data);
+      } catch (error) {
+        serverReadError = '即時討伐紀錄更新失敗，正在顯示先前紀錄 · ' + error.message;
+      } finally { serverReadBusy = false; }
+    }
     const findStatsList = () => [...document.querySelectorAll('ul[aria-label="MVP 最後一次擊殺"]')]
       .find((list) => visibleIgnoringAria(list) && !list.closest('[hidden],[inert],[aria-hidden="true"]'));
     function capture(list = findStatsList()) {
@@ -902,7 +926,25 @@
             remember(profile, mapKey(boss, map[1]), at);
         }
       }
-      latestData = {profile, live, hasList:Boolean(list) || Array.isArray(snap?.mvpLastKill) || Boolean(api)};
+      const authoritative = serverRecords?.actor === Number(state.activeCharId) &&
+        serverRecords.epoch === refineIdentityEpoch && serverRecords.snapshot.character.name.trim() === profile
+        ? serverRecords.snapshot : null;
+      if (authoritative) {
+        // Fresh authenticated data wins over another character's saved history and old Fiber props.
+        for (const entry of authoritative.mvpLastKill) {
+          if (entry.noMvp) continue;
+          const boss = mvpBossName(entry.name), at = timestamp(entry.at);
+          live.set(boss, at);
+          remember(profile, boss, at);
+          const id = entry.mapId ?? authoritative.mapId;
+          if (schedules[boss]?.some(map => map[1] === id) &&
+              (entry.mapId || !ambiguousMapTime(profile, boss, id, at))) {
+            live.set(mapKey(boss, id), at);
+            remember(profile, mapKey(boss, id), at);
+          }
+        }
+      }
+      latestData = {profile, live, hasList:Boolean(list) || Array.isArray(snap?.mvpLastKill) || Boolean(api) || Boolean(authoritative)};
       updateFloatingBadge(latestData);
       return latestData;
     }
@@ -972,7 +1014,6 @@
 
     function displayKills(owner, live) {
       const kills = new Map(owner ? savedKills(owner) : undefined);
-      for (const [name, at] of live) kills.set(name, Math.max(kills.get(name) || 0, at));
       const sources = new Map();
       if (state.mvpMergeRoster && owner && state.chars.some(c => c.name === owner)) {
         for (const c of state.chars) {
@@ -983,6 +1024,10 @@
             sources.set(name, c.name);
           }
         }
+      }
+      for (const [name, at] of live) {
+        kills.set(name, at);
+        sources.delete(name);
       }
       return { kills, sources };
     }
@@ -1008,6 +1053,7 @@
     }
 
     function captureBackground() {
+      void refreshServerRecords();
       const now = performance.now();
       if (now - lastBackgroundAt >= TIMING.mvpCaptureGap) {
         capture();
@@ -1042,6 +1088,9 @@
       const historical = !profile && !hasList && lastProfile;
       const owner = profile || historical;
       const { kills, sources } = displayKills(owner, live);
+
+      if (serverReadError) results.append(node('p', serverReadError, 'notice-bar warn'));
+      results.append(node('p', '即時紀錄以伺服器回應為準；尚未讀取的地圖顯示各角色本機快取，歷史筆數可能不同。', 'notice-bar'));
 
       meta.textContent = historical
         ? `角色：${owner}（本機離線紀錄）`
@@ -1273,6 +1322,7 @@
     const positionPanel = draggable(panel, header);
     function openRadar() {
       if (isRadarOpen()) return;
+      void refreshServerRecords();
       panel.hidden = false;
       panel.setAttribute('open', '');
       open.setAttribute('aria-expanded', 'true');
@@ -1292,7 +1342,7 @@
       e.stopPropagation();
       toggleRadar();
     };
-    refresh.onclick = () => render();
+    refresh.onclick = () => { void refreshServerRecords(); render(); };
 
     document.addEventListener('pointerdown', (e) => {
       if (!isRadarOpen()) return;

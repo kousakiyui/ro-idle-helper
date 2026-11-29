@@ -10,6 +10,24 @@ const script = source.replace(runner, runner + ', limits: { stopWaitMs: 280, ver
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const target = 'moc_pryd04';
 
+// Live party records must override even newer history from a merged alternate character.
+{
+  const body = source.slice(source.indexOf('    function displayKills('), source.indexOf('    function refreshPreferences()'));
+  const histories = {
+    A: new Map([['古埃及王', 100], ['阿特羅斯@ra_fild02', 100]]),
+    B: new Map([['古埃及王', 900], ['阿特羅斯@ra_fild02', 900], ['蜂后', 700]])
+  };
+  const display = new Function('state', 'savedKills', body + '; return displayKills;')(
+    { mvpMergeRoster: true, chars: [{ name: 'A' }, { name: 'B' }] }, name => histories[name]);
+  const data = display('A', new Map([['古埃及王', 500], ['阿特羅斯@ra_fild02', 500]]));
+  assert.equal(data.kills.get('古埃及王'), 500);
+  assert.equal(data.kills.get('阿特羅斯@ra_fild02'), 500);
+  assert.equal(data.kills.get('蜂后'), 700);
+  assert.equal(data.sources.has('古埃及王'), false);
+  assert.equal(histories.B.get('古埃及王'), 900);
+  console.log('PASS 即時隊伍紀錄優先於分身歷史快取，其他地圖歷史保留且來源不被改寫');
+}
+
 function fixture(options) {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
     url: 'https://ro-idle.app/', pretendToBeVisual: true, runScripts: 'outside-only'
