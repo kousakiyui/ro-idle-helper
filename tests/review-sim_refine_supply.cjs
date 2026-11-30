@@ -19,13 +19,26 @@ assert.equal(plan({...snap,weight:84}),null);
 assert.equal(plan({...snap,inventory:Array.from({length:99},()=>snap.inventory[0])}),null);
 assert.equal(plan({...snap,character:{zeny:4}}),null);
 assert.deepEqual(Array.from(plan(snap).picks,p=>p.sid),[5,4]);
-async function scenario(skill, outcome){
+const owned = {...snap, inventory:[...snap.inventory,{uid:99,itemId:10,qty:1}]};
+const ownedPlan = ctx.supplyPlan(pack,storage,owned,10,0,1,2,true,null,'backpack');
+assert.equal(ownedPlan.equipment[0].uid,99);
+assert.deepEqual(Array.from(ownedPlan.picks,p=>p.sid),[4]);
+assert.equal(ctx.supplyRefineCommand({uid:99},{target:2,enriched:false},owned).enriched,undefined);
+assert.equal(ctx.supplyRefineCommand({uid:99},{target:2,enriched:true},owned).enriched,true);
+assert.equal(ctx.supplyRefineCommand({uid:99},{target:2},{equipment:{weapon:99}}).includeWorn,true);
+async function scenario(skill, outcome, sourceType = 'warehouse', enriched = true){
   const s=structuredClone(snap), wh=structuredClone(storage), commands=[];
   wh.items=wh.items.filter(x=>x.sid!==6);
   if(skill)s.inventory.push({uid:90,itemId:10,qty:1});
+  if(sourceType === 'backpack') s.inventory.push({uid:91,itemId:10,qty:1});
   const view=()=>({characterId:1,snapshot:s,commandRevision:commands.length});
   ctx.partyApiJson=async path=>path==='/api/storage'?{storage:wh}:view();
   ctx.partyCommand=async(_,cmd)=>{
+    if (cmd.type === 'refineTo') {
+      assert.equal(cmd.scope,'one');
+      assert.equal(cmd.target,2);
+      assert.ok(!Object.hasOwn(cmd,'enriched') || cmd.enriched === true,'optional flag must match native wire format');
+    }
     commands.push(cmd.type);
     if(cmd.type==='storageWithdraw'){
       for(const p of cmd.items){const x=wh.items.find(y=>y.sid===p.sid);s.inventory.push({...x,uid:100+x.sid,qty:p.qty});x.qty-=p.qty;}
@@ -38,10 +51,10 @@ async function scenario(skill, outcome){
     }
     return {view:view()};
   };
-  const op=ctx.supplyRun({s,host:{isConnected:true}},skill?{skill:true,uids:[90],target:1,keepGoing:true}:{id:10,min:0,max:1,target:2,enriched:true},()=>{});
+  const op=ctx.supplyRun({s,host:{isConnected:true}},skill?{skill:true,uids:[90],target:1,keepGoing:true}:{source:sourceType,id:10,min:0,max:1,target:2,enriched},()=>{});
   if(['hidden','unknown'].includes(outcome)) await assert.rejects(op);else await op;
   ctx.document.hidden=false;
   assert.deepEqual(commands,skill?['refine']:['storageWithdraw','refineTo']);
 }
-(async()=>{await scenario(false,'ok'); for(const result of ['ok','unknown','break','hidden'])await scenario(true,result);
+(async()=>{await scenario(false,'ok');await scenario(false,'ok','warehouse',false);await scenario(false,'ok','backpack',false); for(const result of ['ok','unknown','break','hidden'])await scenario(true,result);
 console.log('PASS 全組重量、材料殘量、濃縮礦、格數、費用、背景領料、指定 UID、技能精煉與停止');})().catch(e=>{console.error(e);process.exitCode=1});

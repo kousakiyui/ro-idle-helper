@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RO Idle 便利助手｜測試版
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.5.8.19
+// @version      3.5.8.20
 // @description  整合倉庫保護、跨城查價、掛機設定、全裝備精煉傷害標記、露天懸浮完整數值與插卡檢視及角色收支統計與個人 MVP 時刻表。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -3277,13 +3277,14 @@
     if (def?.category !== 'equipment' || def.noRefine || !def.refineable) return [];
     return (def.weaponType != null ? pack.refine.weapon[def.weaponLevel || 1] : pack.refine.armor) || [];
   }
-  function supplyPlan(pack, storage, s, id, min, max, target, enriched, skillOre = null) {
+  function supplyPlan(pack, storage, s, id, min, max, target, enriched, skillOre = null, source = 'warehouse') {
     const rows = storage.items;
     if (!Number.isFinite(s.weight) || s.weight < 0 || !(s.derived?.weightMax > 0) || s.activity === 'dead') throw Error('無法核對負重或活動狀態');
     const fee = storage.fees?.[s.mapId];
     if (!Number.isFinite(fee) || fee < 0) throw Error('目前地圖無法領倉');
     const inv = s.inventory, steps = refineSteps(pack,id);
-    const candidates = rows.filter(x => x.itemId === id && plainRefineItem(x) &&
+    const equipmentSource = source === 'backpack' ? inv : rows;
+    const candidates = equipmentSource.filter(x => x.itemId === id && plainRefineItem(x) &&
       (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target)
       .sort((a,b) => (b.refine || 0) - (a.refine || 0) || a.sid-b.sid);
     const weight = item => {
@@ -3292,8 +3293,9 @@
       return Math.round(w*10);
     };
     function fit(equipment, needs, price) {
-      const picks = equipment.map(x => ({sid:x.sid,qty:1}));
-      let units = Math.round(s.weight*10) + equipment.length*weight(id), slots = inv.length + equipment.length;
+      const incoming = source === 'backpack' ? [] : equipment;
+      const picks = incoming.map(x => ({sid:x.sid,qty:1}));
+      let units = Math.round(s.weight*10) + incoming.length*weight(id), slots = inv.length + incoming.length;
       const stacks = new Set(inv.map(x => JSON.stringify([x.itemId,!!x.locked,!!x.bound,x.expiresWallMs ?? 0])));
       for (const [ore,count] of needs) {
         let left = count - inv.filter(x => x.itemId === ore).reduce((n,x)=>n+x.qty,0);
@@ -3307,7 +3309,7 @@
         }
         if (left > 0) return null;
       }
-      if (!(units < s.derived?.weightMax*9) || slots > 100 || !(price+fee <= s.character.zeny) || picks.length > 100) return null;
+      if (!(units < s.derived?.weightMax*9) || slots > 100 || !(price+(picks.length ? fee : 0) <= s.character.zeny) || picks.length > 100) return null;
       return {equipment,needs,price,picks};
     }
     if (skillOre) return fit([],new Map([[skillOre,1]]),0);
@@ -3324,6 +3326,13 @@
       best=batch;
     }
     return best;
+  }
+  function supplyRefineCommand(item, options, snapshot) {
+    const command = {type:'refineTo', scope:'one', uid:item.uid, target:options.target, overSafe:true};
+    // The native UI omits disabled optional flags. The server accepts true when enabled.
+    if (options.enriched) command.enriched = true;
+    if (Object.values(snapshot.equipment || {}).includes(item.uid)) command.includeWorn = true;
+    return command;
   }
   async function supplyRun(ctx, opts, status) {
     if (!ctx || hasActiveOperation()) throw Error('其他操作進行中');
@@ -3344,7 +3353,14 @@
     const read=async()=>accept(await partyApiJson('/api/characters/'+actor+'?deferCatchup=1'));
     const command=async cmd=>{
       await sleep(Math.max(0,1000-performance.now()+sentAt)); check(); sentAt=performance.now();
-      const res=await partyCommand(actor,cmd,view.commandRevision);
+      const phase = cmd.type === 'storageWithdraw' ? '領倉' : '精煉';
+      status('正在'+phase+'…');
+      let res;
+      try {
+        res=await partyCommand(actor,cmd,view.commandRevision);
+      } catch (error) {
+        throw Error(phase+'失敗 · '+error.message+'；請核對背包與倉庫後再啟動');
+      }
       check();
       // Some command responses omit the complete character view. Read it once without resubmitting.
       if (!res.view?.characterId || !res.view?.snapshot) return read();
@@ -3358,21 +3374,22 @@
         let confirmed=false;
         while(true) {
           const {storage}=await partyApiJson('/api/storage'); s=await read();
-          const batch=supplyPlan(refinePack,storage,s,opts.id,opts.min,opts.max,opts.target,opts.enriched);
+          const batch=supplyPlan(refinePack,storage,s,opts.id,opts.min,opts.max,opts.target,opts.enriched,null,opts.source);
           if (!batch) {status('已處理 '+count+' 件；剩餘庫存、負重、格數或費用不足一組');return;}
           if (!confirmed) {
             const ore=[...batch.needs].map(([id,n])=>refinePack.items.get(id).name+' ×'+n).join('、');
-            if (!confirm('循環領取 '+refinePack.items.get(opts.id).name+' 衝到 +'+opts.target+'。本批 '+batch.equipment.length+' 件，需 '+ore+'、最多 '+batch.price+' Zeny（另計領倉費）。超過安全值可能損壞。繼續？')) return;
+            if (!confirm((opts.source === 'backpack' ? '精煉身上裝備 ' : '循環領取 ')+refinePack.items.get(opts.id).name+' 衝到 +'+opts.target+'。本批 '+batch.equipment.length+' 件，需 '+ore+'、最多 '+batch.price+' Zeny（領倉另計費）。超過安全值可能損壞。繼續？')) return;
             confirmed=true;
           }
           const before=new Set(s.inventory.map(x=>x.uid));
-          s=await command({type:'storageWithdraw',items:batch.picks});
-          const fresh=s.inventory.filter(x=>!before.has(x.uid)&&x.itemId===opts.id);
+          if (batch.picks.length) s=await command({type:'storageWithdraw',items:batch.picks});
+          const selectedUids = new Set(batch.equipment.map(x => x.uid));
+          const fresh=s.inventory.filter(x=>x.itemId===opts.id && (opts.source === 'backpack' ? selectedUids.has(x.uid) : !before.has(x.uid)));
           if (fresh.length!==batch.equipment.length || fresh.some(x=>!plainRefineItem(x)) ||
               fresh.map(x=>x.refine||0).sort().join()!==batch.equipment.map(x=>x.refine||0).sort().join()) throw Error('領取裝備與預覽不符');
           for(const [id,n] of batch.needs) if(s.inventory.filter(x=>x.itemId===id).reduce((a,x)=>a+x.qty,0)<n) throw Error('材料尚未入帳');
           for(const x of fresh) {
-            s=await command({type:'refineTo',scope:'one',uid:x.uid,target:opts.target,overSafe:true,enriched:opts.enriched});
+            s=await command(supplyRefineCommand(x,opts,s));
             const item=s.inventory.find(y=>y.uid===x.uid);
             if(item && (item.refine||0)<opts.target) throw Error('精煉部分完成，請核對費用與裝備資格');
             status('已處理 '+(++count)+' 件');
@@ -3423,22 +3440,71 @@
       panel.dataset.actor=String(state.activeCharId);
       panel.className='xp-sunken';
       panel.innerHTML='<summary>背景領料精煉</summary><div><label>倉庫裝備 <select data-item></select></label> <button type="button" data-load>讀取倉庫</button> <label>起始 +<input data-min type="number" min="0" max="9" value="0" size="2"></label> ～ <input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9"> <label>目標 +<input data-target type="number" min="1" max="10" value="6"></label> <label><input type="checkbox" data-rich>安全值以上用濃縮礦</label> <button type="button" data-start>領料並精煉</button></div><div data-smith hidden><b>神工匠武器精練</b> <select aria-label="技能模式" data-mode><option value="single">單件 +1</option><option value="round">所選輪流 +1</option><option value="target">所選衝到目標值</option></select> <label>目標 +<input type="number" data-sgoal min="1" max="10" value="7"></label> <label><input type="checkbox" data-restock checked>背景補料</label> <label><input type="checkbox" data-continue checked>失敗繼續下一件</label> <div data-list></div><button type="button" data-forge>開始技能精練</button></div><button type="button" data-stop>停止</button> <span role="status"></span>';
+      const summary = panel.querySelector('summary');
+      summary.replaceChildren();
+      const star = document.createElement('span');
+      star.textContent = '★';
+      star.style.color = '#facc15';
+      summary.append(star, ' 背包精煉大師');
       for(const el of panel.querySelectorAll('input[type=number]')) el.style.width='3.5em';
       for(const el of panel.querySelectorAll('button')) el.className='xp-btn small';
       b.host.prepend(panel);
       const get=k=>panel.querySelector('[data-'+k+']');
       const status=msg=>{panel.querySelector('[role=status]').textContent=msg;};
       const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message);}};
-      get('load').onclick=invoke(async()=>{
+      const source = document.createElement('select');
+      source.setAttribute('aria-label', '裝備來源');
+      source.append(new Option('倉庫裝備', 'warehouse'), new Option('身上裝備（背包與已穿戴）', 'backpack'));
+      const search = document.createElement('input');
+      search.type = 'search';
+      search.placeholder = '搜尋裝備名稱或 ID';
+      search.setAttribute('aria-label', '搜尋精煉裝備');
+      const icon = document.createElement('img');
+      icon.width = icon.height = 24;
+      icon.alt = '';
+      icon.hidden = true;
+      get('item').parentElement.firstChild.textContent = '裝備 ';
+      get('item').parentElement.before(source, search, icon);
+      let availableIds = [];
+      const renderChoices = () => {
+        const previous = get('item').value;
+        const query = search.value.trim().toLocaleLowerCase();
+        const ids = availableIds.filter(id => String(id).includes(query) ||
+          refinePack.items.get(id).name.toLocaleLowerCase().includes(query));
+        get('item').replaceChildren(...ids.map(id => new Option(refinePack.items.get(id).name, id)));
+        if (ids.some(id => String(id) === previous)) get('item').value = previous;
+        get('item').dispatchEvent(new Event('change'));
+      };
+      search.oninput = renderChoices;
+      get('item').onchange = () => {
+        const id = Number(get('item').value);
+        icon.hidden = !id;
+        if (id) icon.src = '/client/item/' + id + '.png';
+        else icon.removeAttribute('src');
+      };
+      const loadChoices = invoke(async()=>{
+        if (supplySession) throw Error('精煉進行中，請先停止');
+        const actor = state.activeCharId, epoch = refineIdentityEpoch, selectedSource = source.value;
         refinePack=await loadLootPack();
-        const {storage}=await partyApiJson('/api/storage');
-        const ids=[...new Set(storage.items.filter(plainRefineItem).map(x=>x.itemId))].filter(id=>refineSteps(refinePack,id).length);
-        get('item').replaceChildren(...ids.map(id=>new Option(refinePack.items.get(id).name,id)));
-        status('可選 '+ids.length+' 種裝備');
+        const items = selectedSource === 'warehouse' ? (await partyApiJson('/api/storage')).storage.items
+          : readBackpackContext(true)?.s.inventory;
+        if (!items || actor !== state.activeCharId || epoch !== refineIdentityEpoch ||
+            source.value !== selectedSource || !panel.isConnected) return;
+        availableIds = [...new Set(items.filter(plainRefineItem).map(x=>x.itemId))].filter(id=>refineSteps(refinePack,id).length);
+        renderChoices();
+        status('可選 '+availableIds.length+' 種裝備');
       });
+      get('load').onclick = loadChoices;
+      source.onchange = () => {
+        availableIds = [];
+        renderChoices();
+        get('load').textContent = source.value === 'warehouse' ? '讀取倉庫' : '讀取身上裝備';
+        get('start').textContent = source.value === 'warehouse' ? '領料並精煉' : '身上裝備精煉';
+        void loadChoices();
+      };
       get('stop').onclick=()=>{if(supplySession)supplySession.stop=true;};
       get('start').onclick=invoke(async()=>{
-        const opts={id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked};
+        const opts={source:source.value,id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked};
         if(!opts.id || ![opts.min,opts.max,opts.target].every(Number.isInteger) || opts.target<1 || opts.target>10 || opts.min<0 || opts.max>9 || opts.max<opts.min) throw Error('請讀取倉庫並確認精煉範圍');
         await supplyRun(readBackpackContext(true),opts,status);
       });
@@ -4642,7 +4708,7 @@
       <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.19 測試版</span>
+          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.20 測試版</span>
           <button id="ro-min-btn" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs">

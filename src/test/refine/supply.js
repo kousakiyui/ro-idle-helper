@@ -5,13 +5,14 @@
     if (def?.category !== 'equipment' || def.noRefine || !def.refineable) return [];
     return (def.weaponType != null ? pack.refine.weapon[def.weaponLevel || 1] : pack.refine.armor) || [];
   }
-  function supplyPlan(pack, storage, s, id, min, max, target, enriched, skillOre = null) {
+  function supplyPlan(pack, storage, s, id, min, max, target, enriched, skillOre = null, source = 'warehouse') {
     const rows = storage.items;
     if (!Number.isFinite(s.weight) || s.weight < 0 || !(s.derived?.weightMax > 0) || s.activity === 'dead') throw Error('無法核對負重或活動狀態');
     const fee = storage.fees?.[s.mapId];
     if (!Number.isFinite(fee) || fee < 0) throw Error('目前地圖無法領倉');
     const inv = s.inventory, steps = refineSteps(pack,id);
-    const candidates = rows.filter(x => x.itemId === id && plainRefineItem(x) &&
+    const equipmentSource = source === 'backpack' ? inv : rows;
+    const candidates = equipmentSource.filter(x => x.itemId === id && plainRefineItem(x) &&
       (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target)
       .sort((a,b) => (b.refine || 0) - (a.refine || 0) || a.sid-b.sid);
     const weight = item => {
@@ -20,8 +21,9 @@
       return Math.round(w*10);
     };
     function fit(equipment, needs, price) {
-      const picks = equipment.map(x => ({sid:x.sid,qty:1}));
-      let units = Math.round(s.weight*10) + equipment.length*weight(id), slots = inv.length + equipment.length;
+      const incoming = source === 'backpack' ? [] : equipment;
+      const picks = incoming.map(x => ({sid:x.sid,qty:1}));
+      let units = Math.round(s.weight*10) + incoming.length*weight(id), slots = inv.length + incoming.length;
       const stacks = new Set(inv.map(x => JSON.stringify([x.itemId,!!x.locked,!!x.bound,x.expiresWallMs ?? 0])));
       for (const [ore,count] of needs) {
         let left = count - inv.filter(x => x.itemId === ore).reduce((n,x)=>n+x.qty,0);
@@ -35,7 +37,7 @@
         }
         if (left > 0) return null;
       }
-      if (!(units < s.derived?.weightMax*9) || slots > 100 || !(price+fee <= s.character.zeny) || picks.length > 100) return null;
+      if (!(units < s.derived?.weightMax*9) || slots > 100 || !(price+(picks.length ? fee : 0) <= s.character.zeny) || picks.length > 100) return null;
       return {equipment,needs,price,picks};
     }
     if (skillOre) return fit([],new Map([[skillOre,1]]),0);
@@ -52,6 +54,13 @@
       best=batch;
     }
     return best;
+  }
+  function supplyRefineCommand(item, options, snapshot) {
+    const command = {type:'refineTo', scope:'one', uid:item.uid, target:options.target, overSafe:true};
+    // The native UI omits disabled optional flags. The server accepts true when enabled.
+    if (options.enriched) command.enriched = true;
+    if (Object.values(snapshot.equipment || {}).includes(item.uid)) command.includeWorn = true;
+    return command;
   }
   async function supplyRun(ctx, opts, status) {
     if (!ctx || hasActiveOperation()) throw Error('其他操作進行中');
@@ -72,7 +81,14 @@
     const read=async()=>accept(await partyApiJson('/api/characters/'+actor+'?deferCatchup=1'));
     const command=async cmd=>{
       await sleep(Math.max(0,1000-performance.now()+sentAt)); check(); sentAt=performance.now();
-      const res=await partyCommand(actor,cmd,view.commandRevision);
+      const phase = cmd.type === 'storageWithdraw' ? '領倉' : '精煉';
+      status('正在'+phase+'…');
+      let res;
+      try {
+        res=await partyCommand(actor,cmd,view.commandRevision);
+      } catch (error) {
+        throw Error(phase+'失敗 · '+error.message+'；請核對背包與倉庫後再啟動');
+      }
       check();
       // Some command responses omit the complete character view. Read it once without resubmitting.
       if (!res.view?.characterId || !res.view?.snapshot) return read();
@@ -86,21 +102,22 @@
         let confirmed=false;
         while(true) {
           const {storage}=await partyApiJson('/api/storage'); s=await read();
-          const batch=supplyPlan(refinePack,storage,s,opts.id,opts.min,opts.max,opts.target,opts.enriched);
+          const batch=supplyPlan(refinePack,storage,s,opts.id,opts.min,opts.max,opts.target,opts.enriched,null,opts.source);
           if (!batch) {status('已處理 '+count+' 件；剩餘庫存、負重、格數或費用不足一組');return;}
           if (!confirmed) {
             const ore=[...batch.needs].map(([id,n])=>refinePack.items.get(id).name+' ×'+n).join('、');
-            if (!confirm('循環領取 '+refinePack.items.get(opts.id).name+' 衝到 +'+opts.target+'。本批 '+batch.equipment.length+' 件，需 '+ore+'、最多 '+batch.price+' Zeny（另計領倉費）。超過安全值可能損壞。繼續？')) return;
+            if (!confirm((opts.source === 'backpack' ? '精煉身上裝備 ' : '循環領取 ')+refinePack.items.get(opts.id).name+' 衝到 +'+opts.target+'。本批 '+batch.equipment.length+' 件，需 '+ore+'、最多 '+batch.price+' Zeny（領倉另計費）。超過安全值可能損壞。繼續？')) return;
             confirmed=true;
           }
           const before=new Set(s.inventory.map(x=>x.uid));
-          s=await command({type:'storageWithdraw',items:batch.picks});
-          const fresh=s.inventory.filter(x=>!before.has(x.uid)&&x.itemId===opts.id);
+          if (batch.picks.length) s=await command({type:'storageWithdraw',items:batch.picks});
+          const selectedUids = new Set(batch.equipment.map(x => x.uid));
+          const fresh=s.inventory.filter(x=>x.itemId===opts.id && (opts.source === 'backpack' ? selectedUids.has(x.uid) : !before.has(x.uid)));
           if (fresh.length!==batch.equipment.length || fresh.some(x=>!plainRefineItem(x)) ||
               fresh.map(x=>x.refine||0).sort().join()!==batch.equipment.map(x=>x.refine||0).sort().join()) throw Error('領取裝備與預覽不符');
           for(const [id,n] of batch.needs) if(s.inventory.filter(x=>x.itemId===id).reduce((a,x)=>a+x.qty,0)<n) throw Error('材料尚未入帳');
           for(const x of fresh) {
-            s=await command({type:'refineTo',scope:'one',uid:x.uid,target:opts.target,overSafe:true,enriched:opts.enriched});
+            s=await command(supplyRefineCommand(x,opts,s));
             const item=s.inventory.find(y=>y.uid===x.uid);
             if(item && (item.refine||0)<opts.target) throw Error('精煉部分完成，請核對費用與裝備資格');
             status('已處理 '+(++count)+' 件');
