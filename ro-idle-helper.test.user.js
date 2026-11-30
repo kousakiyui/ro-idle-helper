@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RO Idle 便利助手｜測試版
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.5.8.22
+// @version      3.5.8.23
 // @description  整合倉庫保護、跨城查價、掛機設定、全裝備精煉傷害標記、露天懸浮完整數值與插卡檢視及角色收支統計與個人 MVP 時刻表。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -3406,7 +3406,7 @@
 
     if (source === 'backpack') {
       if (!existing.length) return null;
-      // 身上模式依原生同規格分組納入，整組計算完整材料與費用，不重複計算裝備本身重量與格數。
+      // 身上模式依原生同規格分組納入；若整組礦石因負重／庫存／費用一次裝不下，改自動退回可承受的部分礦石量分批領料續煉。
       const specGroups = groupRefineItems(existing, pack);
       let best = null, chosen = [], needs = new Map(), price = 0;
       for (const g of specGroups) {
@@ -3417,7 +3417,24 @@
         if (!batch) break;
         best = batch; chosen = [...chosen, ...g.items]; needs = nextNeeds; price = nextPrice;
       }
-      return best;
+      if (best) return best;
+      const firstGroup = specGroups[0];
+      for (let k = firstGroup.items.length - 1; k >= 1; k--) {
+        const partNeeds = new Map();
+        let partPrice = 0;
+        for (let idx = 0; idx < k; idx++) partPrice = addCost(firstGroup.items[idx], partNeeds, partPrice);
+        const partialBatch = fit([], firstGroup.items, partNeeds, partPrice);
+        if (partialBatch) return { ...partialBatch, partial: true };
+      }
+      // 單件多階一次裝不下時，退回至少先領 1 階材料（讓原版 refineTo 先煉完這階再續領）。
+      const lead = firstGroup.items[0];
+      const stepIdx = lead.refine || 0;
+      const normal = steps[stepIdx], step = enriched && normal?.rate < 100 && normal.enriched ? normal.enriched : normal;
+      if (Number.isInteger(step?.material) && Number.isFinite(step.price ?? normal?.price)) {
+        const oneStep = fit([], firstGroup.items, new Map([[step.material, 1]]), step.price ?? normal.price);
+        if (oneStep) return { ...oneStep, partial: true };
+      }
+      return null;
     }
 
     // 倉庫模式：先納入背包中已符合條件的裝備，再逐件加入倉庫裝備並重算完整批量材料、負重與格數。
@@ -3438,6 +3455,45 @@
       best = batch; incoming.push(x); needs = nextNeeds; price = nextPrice;
     }
     return best;
+  }
+  function supplyDiagnose(pack, storage, s, id, min, max, target, enriched, source = 'warehouse', filters = {}) {
+    const inv = s.inventory || [], rows = storage.items || [], wornSet = refineWornSet(s);
+    const steps = refineSteps(pack, id);
+    const existing = inv.filter(x => x.itemId === id && refineFilterMatch(x, filters, wornSet) &&
+      (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target);
+    const whItems = source === 'backpack' ? [] : rows.filter(x => x.itemId === id && refineFilterMatch(x, filters, null) &&
+      (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target);
+    const sample = existing[0] || whItems[0];
+    if (!sample) return '目前條件下沒有可精煉的目標裝備';
+    let extraOreUnits = 0, extraOreSlots = 0, minStepPrice = 0;
+    const bagOreLeft = new Map();
+    for (let i = sample.refine || 0; i < target; i++) {
+      const normal = steps[i], step = enriched && normal?.rate < 100 && normal.enriched ? normal.enriched : normal;
+      const oreId = step?.material;
+      minStepPrice += step?.price ?? normal?.price ?? 0;
+      if (!Number.isInteger(oreId)) continue;
+      if (!bagOreLeft.has(oreId)) bagOreLeft.set(oreId, inv.filter(x => x.itemId === oreId).reduce((n, x) => n + x.qty, 0));
+      const inBag = bagOreLeft.get(oreId);
+      const inWh = rows.filter(x => x.itemId === oreId && !x.locked && x.qty > 0).reduce((n, x) => n + x.qty, 0);
+      if (inBag + inWh < 1) return `背包與倉庫皆缺少「${pack.items.get(oreId)?.name || ('#' + oreId)}」`;
+      if (inBag > 0) bagOreLeft.set(oreId, inBag - 1);
+      else {
+        extraOreUnits += Math.round((pack.items.get(oreId)?.weight || 0) * 10);
+        if (!inv.some(x => x.itemId === oreId)) extraOreSlots++;
+      }
+    }
+    const needWithdraw = (source !== 'backpack' && !existing.length) || extraOreUnits > 0;
+    const fee = storage.fees?.[s.mapId];
+    if (needWithdraw && (!Number.isFinite(fee) || fee < 0)) return '目前地圖無法領倉';
+    const extraUnits = (source !== 'backpack' && !existing.length ? Math.round((pack.items.get(id)?.weight || 0) * 10) : 0) + extraOreUnits;
+    if (!(Math.round(s.weight * 10) + extraUnits < s.derived?.weightMax * 9)) {
+      const pct = ((s.weight / s.derived.weightMax) * 100).toFixed(1);
+      return `負重已達 90% 上限（目前 ${pct}%，領取後將超過 90%）`;
+    }
+    if (inv.length + (source !== 'backpack' && !existing.length ? 1 : 0) + extraOreSlots > 100) return '背包格數已滿（上限 100 格）';
+    const minCost = minStepPrice + (needWithdraw ? fee : 0);
+    if (minCost > s.character.zeny) return `Zeny 不足（至少需 ${minCost.toLocaleString('zh-TW')} Zeny）`;
+    return '剩餘庫存、負重、格數或費用不足一組';
   }
   function supplyRefineCommand(item, options, _snapshot, pack = refinePack) {
     const scope = options.scope || 'same';
@@ -3512,7 +3568,8 @@
           s = await read();
           const batch = supplyPlan(refinePack, storage, s, opts.id, opts.min, opts.max, opts.target, opts.enriched, null, opts.source, filters);
           if (!batch) {
-            status(`已完成｜${summaryText()}；剩餘庫存、負重、格數或費用不足一組`);
+            const reason = supplyDiagnose(refinePack, storage, s, opts.id, opts.min, opts.max, opts.target, opts.enriched, opts.source, filters);
+            status(`已完成｜${summaryText()}；${reason}`);
             return;
           }
           // 先以目前背包預檢所有即將處理的規格群組是否會與原版 scope='same' 衝突（避免白領倉）。
@@ -3535,8 +3592,9 @@
             const ore = [...batch.needs].map(([id, n]) => refinePack.items.get(id).name + ' ×' + n).join('、');
             const specSummary = batch.groups.map(g => `${g.label} ×${g.items.length}`).join('；');
             const feeNote = batch.picks.length ? '（領倉另計費）' : '';
+            const partialNote = batch.partial ? '（依負重與庫存分批自動補料）' : '';
             const sourceLabel = opts.source === 'backpack' ? '批量精煉身上裝備 ' : '循環領取並批量精煉 ';
-            if (!confirm(`${sourceLabel}${refinePack.items.get(opts.id).name} 衝到 +${opts.target}。\n本批共 ${batch.equipment.length} 件（${specSummary}），需 ${ore}、最多 ${batch.price} Zeny${feeNote}。超過安全值可能損壞。繼續？`)) return;
+            if (!confirm(`${sourceLabel}${refinePack.items.get(opts.id).name} 衝到 +${opts.target}。\n本批共 ${batch.equipment.length} 件（${specSummary}），需 ${ore}、最多 ${batch.price} Zeny${feeNote}${partialNote}。超過安全值可能損壞。繼續？`)) return;
             confirmed = true;
           }
           const before = new Set(s.inventory.map(x => x.uid));
@@ -3599,7 +3657,13 @@
                 check();
                 continue;
               }
-              if (refineTo?.stop === 'material') throw Error(`材料不足（${refineTo.reason || '礦石已用完'}）｜${summaryText(left)}`);
+              if (refineTo?.stop === 'material') {
+                if (opts.source === 'backpack' && batch.partial && left > 0) {
+                  check();
+                  break;
+                }
+                throw Error(`材料不足（${refineTo.reason || '礦石已用完'}）｜${summaryText(left)}`);
+              }
               if (refineTo?.stop === 'zeny') throw Error(`Zeny 不足（${refineTo.reason || '費用不足'}）｜${summaryText(left)}`);
               if (refineTo?.stop === 'broke') throw Error(`裝備損壞並依規則停止｜${summaryText(left)}`);
               if (refineTo?.stop === 'error') throw Error(`${refineTo.reason || '精煉未完成'}｜${summaryText(left)}`);
@@ -3653,9 +3717,9 @@
       panel.dataset.roiSupply='';
       panel.dataset.actor=String(state.activeCharId);
       panel.className='xp-sunken';
-      panel.innerHTML='<summary>背景領料精煉</summary><div><label>倉庫裝備 <select data-item></select></label> <button type="button" data-load>讀取倉庫</button> <label>起始 +<input data-min type="number" min="0" max="9" value="0" size="2"></label> ～ <input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9"> <label>目標 +<input data-target type="number" min="1" max="10" value="6"></label> <label><input type="checkbox" data-rich>安全值以上用濃縮礦</label> <span data-filters><label><input type="checkbox" data-worn>包含已穿戴</label> <label><input type="checkbox" data-bound>包含綁定</label> <label><input type="checkbox" data-cards>包含插卡</label> <label><input type="checkbox" data-forged>包含鍛造</label></span> <button type="button" data-start>領料並精煉</button></div><div data-smith hidden><b>神工匠武器精練</b> <select aria-label="技能模式" data-mode><option value="single">單件 +1</option><option value="round">所選輪流 +1</option><option value="target">所選衝到目標值</option></select> <label>目標 +<input type="number" data-sgoal min="1" max="10" value="7"></label> <label><input type="checkbox" data-restock checked>背景補料</label> <label><input type="checkbox" data-continue checked>失敗繼續下一件</label> <div data-list></div><button type="button" data-forge>開始技能精練</button></div><button type="button" data-stop>停止</button> <span role="status"></span>';
+      panel.style.cssText='padding:6px 8px;margin-bottom:6px;';
+      panel.innerHTML='<summary style="cursor:pointer;font-weight:bold;"></summary><div data-row-pick style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;"><label style="display:inline-flex;align-items:center;gap:4px;">裝備 <select data-item></select></label><button type="button" data-load>讀取倉庫</button><span data-preview style="font-size:11.5px;color:var(--roi-muted);"></span></div><div data-row-run style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:5px;"><label>起始 +<input data-min type="number" min="0" max="9" value="0" size="2"></label> ～ <input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9"><label>目標 +<input data-target type="number" min="1" max="10" value="6"></label><label><input type="checkbox" data-rich>安全值以上用濃縮礦</label><button type="button" data-start>領料並精煉</button><button type="button" data-stop>停止</button></div><div data-filters style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px;font-size:12px;"><span style="color:var(--roi-muted);">納入條件：</span><label><input type="checkbox" data-worn>包含已穿戴</label><label><input type="checkbox" data-bound>包含綁定</label><label><input type="checkbox" data-cards>包含插卡</label><label><input type="checkbox" data-forged>包含鍛造</label></div><div data-smith hidden style="margin-top:6px;"><b>神工匠武器精練</b> <select aria-label="技能模式" data-mode><option value="single">單件 +1</option><option value="round">所選輪流 +1</option><option value="target">所選衝到目標值</option></select> <label>目標 +<input type="number" data-sgoal min="1" max="10" value="7"></label> <label><input type="checkbox" data-restock checked>背景補料</label> <label><input type="checkbox" data-continue checked>失敗繼續下一件</label> <div data-list></div><button type="button" data-forge>開始技能精練</button></div><div role="status" style="margin-top:5px;font-size:12px;color:var(--roi-info);"></div>';
       const summary = panel.querySelector('summary');
-      summary.replaceChildren();
       const star = document.createElement('span');
       star.textContent = '★';
       star.style.color = '#facc15';
@@ -3673,11 +3737,12 @@
       search.type = 'search';
       search.placeholder = '搜尋裝備名稱或 ID';
       search.setAttribute('aria-label', '搜尋精煉裝備');
+      search.style.width = '11em';
       const icon = document.createElement('img');
       icon.width = icon.height = 24;
       icon.alt = '';
       icon.hidden = true;
-      get('item').parentElement.firstChild.textContent = '裝備 ';
+      icon.style.verticalAlign = 'middle';
       get('item').parentElement.before(source, search, icon);
       let loadedItems = [], loadedWorn = null, availableIds = [], loadSeq = 0, activeSource = source.value;
       const readFilters = () => ({
@@ -3686,6 +3751,16 @@
         includeCards: Boolean(get('cards')?.checked),
         includeForged: Boolean(get('forged')?.checked),
       });
+      const updatePreview = () => {
+        const preview = get('preview');
+        const id = Number(get('item').value);
+        if (!id || !loadedItems.length) { preview.textContent = ''; return; }
+        const min = +get('min').value, max = +get('max').value, target = +get('target').value;
+        const filters = readFilters();
+        const matched = loadedItems.filter(x => x.itemId === id && refineFilterMatch(x, filters, loadedWorn) &&
+          (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target);
+        preview.textContent = matched.length ? `符合 ${matched.length} 件` : '目前範圍無符合裝備';
+      };
       const renderChoices = () => {
         const previous = get('item').value;
         const query = search.value.trim().toLocaleLowerCase();
@@ -3704,6 +3779,7 @@
         if (announce) status('可選 ' + availableIds.length + ' 種裝備');
       };
       search.oninput = renderChoices;
+      for (const k of ['min', 'max', 'target']) get(k).oninput = updatePreview;
       for (const k of ['worn', 'bound', 'cards', 'forged']) {
         get(k).onchange = () => { if (!supplySession && loadedItems.length) applyFilterChoices(true); };
       }
@@ -3712,6 +3788,7 @@
         icon.hidden = !id;
         if (id) icon.src = '/client/item/' + id + '.png';
         else icon.removeAttribute('src');
+        updatePreview();
       };
       const loadChoices = invoke(async()=>{
         if (supplySession) throw Error('精煉進行中，請先停止');
@@ -3727,6 +3804,9 @@
         loadedWorn = selectedSource === 'backpack' ? refineWornSet(bag?.s) : null;
         applyFilterChoices(true);
       });
+      panel.addEventListener('toggle', () => {
+        if (panel.open && !loadedItems.length && !supplySession) void loadChoices();
+      });
       get('load').onclick = loadChoices;
       source.onchange = () => {
         if (supplySession) {
@@ -3738,7 +3818,7 @@
         loadedItems = [];
         availableIds = [];
         renderChoices();
-        get('load').textContent = source.value === 'warehouse' ? '讀取倉庫' : '讀取身上裝備';
+        get('load').textContent = source.value === 'warehouse' ? '讀取倉庫' : '重新讀取';
         get('start').textContent = source.value === 'warehouse' ? '領料並精煉' : '身上裝備精煉';
         void loadChoices();
       };
@@ -4948,7 +5028,7 @@
       <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.22 測試版</span>
+          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.23 測試版</span>
           <button id="ro-min-btn" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs">

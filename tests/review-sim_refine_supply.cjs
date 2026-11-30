@@ -137,6 +137,15 @@ async function runBatchScenario(mode) {
   } else if (mode === 'cap_stop_hidden') {
     s.inventory.push({ uid: 80, itemId: 10, qty: 1, refine: 0 }, { uid: 81, itemId: 10, qty: 1, refine: 0 });
     wh.items = wh.items.filter(x => x.itemId !== 10);
+  } else if (mode === 'backpack_partial_weight') {
+    // 背包已有 3 件 +1 劍，目前負重 87/100（90% 上限=90，剩 <3 負重，一次最多只能領 2 個濃縮礦，不能一次領 3 個）。
+    s.weight = 87;
+    s.inventory.push(
+      { uid: 80, itemId: 10, qty: 1, refine: 1 },
+      { uid: 81, itemId: 10, qty: 1, refine: 1 },
+      { uid: 82, itemId: 10, qty: 1, refine: 1 },
+    );
+    wh.items = wh.items.filter(x => x.itemId !== 10);
   }
 
   let capHit = false;
@@ -147,7 +156,8 @@ async function runBatchScenario(mode) {
     if (cmd.type === 'storageWithdraw') {
       for (const p of cmd.items) {
         const x = wh.items.find(y => y.sid === p.sid);
-        s.inventory.push({ ...x, uid: 100 + x.sid, qty: p.qty });
+        s.inventory.push({ ...x, uid: 100 + x.sid + commands.length * 10, qty: p.qty });
+        s.weight += p.qty * (pack.items.get(x.itemId)?.weight || 0);
         x.qty -= p.qty;
       }
       wh.items = wh.items.filter(x => x.qty);
@@ -168,6 +178,22 @@ async function runBatchScenario(mode) {
           refineTo: { target: cmd.target, pieces: targets.length, attempts: 500, success: 2, broken: 0, reached: 1, left: targets.length - 1, stop: 'cap' }
         };
       }
+      if (mode === 'backpack_partial_weight') {
+        const oreStack = s.inventory.find(y => y.itemId === 2);
+        const canDo = Math.min(targets.length, oreStack?.qty || 0);
+        for (let i = 0; i < canDo; i++) targets[i].refine = cmd.target;
+        if (oreStack) {
+          oreStack.qty -= canDo;
+          s.weight -= canDo;
+          if (oreStack.qty <= 0) s.inventory.splice(s.inventory.indexOf(oreStack), 1);
+        }
+        const left = targets.length - canDo;
+        return {
+          ok: true,
+          view: view(),
+          refineTo: { target: cmd.target, pieces: targets.length, attempts: canDo, success: canDo, broken: 0, reached: canDo, left, stop: left > 0 ? 'material' : 'done' }
+        };
+      }
       for (const t of targets) t.refine = cmd.target;
       return {
         ok: true,
@@ -182,7 +208,9 @@ async function runBatchScenario(mode) {
     ? { source: 'backpack', id: 10, min: 1, max: 1, target: 2, enriched: true }
     : mode === 'multi_spec'
       ? { source: 'backpack', id: 10, min: 0, max: 1, target: 2, enriched: true, includeCards: true }
-      : { source: mode === 'warehouse_merge' ? 'warehouse' : 'backpack', id: 10, min: 0, max: 1, target: 2, enriched: true };
+      : mode === 'backpack_partial_weight'
+        ? { source: 'backpack', id: 10, min: 0, max: 9, target: 2, enriched: true }
+        : { source: mode === 'warehouse_merge' ? 'warehouse' : 'backpack', id: 10, min: 0, max: 1, target: 2, enriched: true };
 
   const op = ctx.supplyRun({ s, host: { isConnected: true } }, opts, m => statuses.push(m));
   if (mode === 'conflict' || mode === 'cap_stop_hidden') await assert.rejects(op);
@@ -204,6 +232,9 @@ async function runBatchScenario(mode) {
   } else if (mode === 'cap_stop_hidden') {
     assert.equal(refineCmds.length, 1, '頁面隱藏後確認已送出批次結果並停止，不再續送第 2 批');
     assert.ok(statuses.some(m => /達標 1/.test(m)), '必須先記錄已送出批次的回傳結果');
+  } else if (mode === 'backpack_partial_weight') {
+    assert.equal(refineCmds.length, 2, '身上裝備負重逼近 90% 時應自動分兩批補料續煉完成');
+    assert.equal(s.inventory.filter(x => x.itemId === 10 && x.refine === 2).length, 3);
   }
 }
 
@@ -227,9 +258,11 @@ async function runSkillScenario(outcome) {
 }
 
 (async () => {
-  for (const mode of ['warehouse_merge', 'cap_continue', 'conflict', 'multi_spec', 'cap_stop_hidden']) {
+  for (const mode of ['warehouse_merge', 'cap_continue', 'conflict', 'multi_spec', 'cap_stop_hidden', 'backpack_partial_weight']) {
     await runBatchScenario(mode);
   }
+  assert.match(ctx.supplyDiagnose(pack, { fees: { town: 1 }, items: [] }, ownedSingle, 10, 0, 1, 2, true, 'backpack', {}), /缺少「濃縮礦」/);
+  assert.match(ctx.supplyDiagnose(pack, storage, { ...ownedSingle, weight: 89.5 }, 10, 0, 1, 2, true, 'backpack', {}), /負重已達 90%/);
   for (const outcome of ['ok', 'unknown', 'break', 'hidden']) {
     await runSkillScenario(outcome);
   }
