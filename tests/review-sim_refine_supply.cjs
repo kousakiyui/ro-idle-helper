@@ -19,13 +19,33 @@ assert.equal(plan({...snap,weight:84}),null);
 assert.equal(plan({...snap,inventory:Array.from({length:99},()=>snap.inventory[0])}),null);
 assert.equal(plan({...snap,character:{zeny:4}}),null);
 assert.deepEqual(Array.from(plan(snap).picks,p=>p.sid),[5,4]);
-const owned = {...snap, inventory:[...snap.inventory,{uid:99,itemId:10,qty:1}]};
+const ownedSingle = {...snap, inventory:[...snap.inventory,{uid:99,itemId:10,qty:1}]};
+assert.deepEqual(Array.from(ctx.supplyPlan(pack,storage,ownedSingle,10,0,1,2,true,null,'backpack').picks,p=>p.sid),[4]);
+const owned = {...snap, inventory:[...snap.inventory,{uid:99,itemId:10,qty:1},{uid:98,itemId:10,qty:1}]};
 const ownedPlan = ctx.supplyPlan(pack,storage,owned,10,0,1,2,true,null,'backpack');
-assert.equal(ownedPlan.equipment[0].uid,99);
-assert.deepEqual(Array.from(ownedPlan.picks,p=>p.sid),[4]);
-assert.equal(ctx.supplyRefineCommand({uid:99},{target:2,enriched:false},owned).enriched,undefined);
-assert.equal(ctx.supplyRefineCommand({uid:99},{target:2,enriched:true},owned).enriched,true);
-assert.equal(ctx.supplyRefineCommand({uid:99},{target:2},{equipment:{weapon:99}}).includeWorn,true);
+assert.equal(ownedPlan.equipment[0].uid,98);
+assert.equal(ownedPlan.equipment[1].uid,99);
+assert.deepEqual(Array.from(ownedPlan.picks,p=>p.sid),[3,4]);
+// 身上裝備已備齊材料時不需領倉，即使無倉庫費也應可規劃。
+const noFeeOwned = ctx.supplyPlan(pack,{fees:{},items:[]},{...owned,inventory:[{uid:1,itemId:1,qty:2},{uid:2,itemId:2,qty:2},{uid:99,itemId:10,qty:1}]},10,0,1,2,true,null,'backpack');
+assert.equal(noFeeOwned.equipment.length,1);
+assert.equal(noFeeOwned.picks.length,0);
+// 倉庫 0 數量礦石堆疊不得被排進 storageWithdraw。
+const zeroOreStorage = {fees:{town:1},items:[gear,{sid:30,itemId:2,qty:0},{sid:4,itemId:2,qty:4}]};
+assert.deepEqual(Array.from(ctx.supplyPlan(pack,zeroOreStorage,snap,10,0,1,2,true).picks,p=>p.sid),[5,4]);
+// 安全值內（target <= safe）省略 overSafe 與 enriched；超過安全值才帶 overSafe（及選用 enriched）；scope=one 不帶 includeWorn。
+const safeCmd = ctx.supplyRefineCommand({uid:99,itemId:10},{target:1,enriched:true},owned);
+assert.equal(Object.hasOwn(safeCmd,'overSafe'),false);
+assert.equal(Object.hasOwn(safeCmd,'enriched'),false);
+assert.equal(Object.hasOwn(safeCmd,'includeWorn'),false);
+const normalOverCmd = ctx.supplyRefineCommand({uid:99,itemId:10},{target:2,enriched:false},owned);
+assert.equal(normalOverCmd.overSafe,true);
+assert.equal(Object.hasOwn(normalOverCmd,'enriched'),false);
+const richOverCmd = ctx.supplyRefineCommand({uid:99,itemId:10},{target:2,enriched:true},owned);
+assert.equal(richOverCmd.overSafe,true);
+assert.equal(richOverCmd.enriched,true);
+const wornCmd = ctx.supplyRefineCommand({uid:99,itemId:10},{target:2,enriched:false},{equipment:{weapon:99}});
+assert.equal(Object.hasOwn(wornCmd,'includeWorn'),false);
 async function scenario(skill, outcome, sourceType = 'warehouse', enriched = true){
   const s=structuredClone(snap), wh=structuredClone(storage), commands=[];
   wh.items=wh.items.filter(x=>x.sid!==6);
@@ -37,6 +57,8 @@ async function scenario(skill, outcome, sourceType = 'warehouse', enriched = tru
     if (cmd.type === 'refineTo') {
       assert.equal(cmd.scope,'one');
       assert.equal(cmd.target,2);
+      assert.equal(cmd.overSafe,true);
+      assert.equal(Object.hasOwn(cmd,'includeWorn'),false,'scope=one must omit includeWorn like native UI');
       assert.ok(!Object.hasOwn(cmd,'enriched') || cmd.enriched === true,'optional flag must match native wire format');
     }
     commands.push(cmd.type);

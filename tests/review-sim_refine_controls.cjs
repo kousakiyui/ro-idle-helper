@@ -20,6 +20,7 @@ const tick = ()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
   const panel = w.document.querySelector('[data-roi-supply]');
   assert.match(panel.querySelector('summary').textContent,/★ 背包精煉大師/);
+  assert.ok(/facc15|250,\s*204,\s*21/i.test(panel.querySelector('summary span').style.color));
   panel.querySelector('[data-load]').click(); await tick();
   const select = panel.querySelector('[data-item]');
   assert.equal(select.options.length,2);
@@ -28,6 +29,10 @@ const tick = ()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(select.options.length,1);
   assert.equal(select.value,'10');
   assert.match(panel.querySelector('img').src,/\/client\/item\/10.png$/);
+  search.value='11';search.dispatchEvent(new w.Event('input'));
+  assert.equal(select.options.length,1);
+  assert.equal(select.value,'11');
+  assert.match(panel.querySelector('img').src,/\/client\/item\/11.png$/);
   search.value='不存在';search.dispatchEvent(new w.Event('input'));
   assert.equal(select.options.length,0);
   assert.ok(panel.querySelector('img').hidden);
@@ -36,7 +41,28 @@ const tick = ()=>new Promise(resolve=>setImmediate(resolve));
   origin.value='backpack';origin.dispatchEvent(new w.Event('change'));await tick();
   assert.equal(select.value,'12');
   assert.equal(panel.querySelector('[data-start]').textContent,'身上裝備精煉');
+  // 進行中切換來源不得清空下拉清單
+  w.supplySession = { stop: false };
+  origin.value='warehouse';origin.dispatchEvent(new w.Event('change'));await tick();
+  assert.equal(origin.value,'backpack');
+  assert.equal(select.value,'12');
+  w.supplySession = null;
+  // min >= target 須攔截
+  panel.querySelector('[data-min]').value='6';
+  panel.querySelector('[data-target]').value='6';
+  panel.querySelector('[data-start]').click(); await tick();
+  assert.match(panel.querySelector('[role=status]').textContent,/精煉範圍/);
+  // 非同步讀取途中切角不得寫入舊結果
+  let releaseStorage;
+  w.partyApiJson = () => new Promise(resolve => { releaseStorage = resolve; });
+  origin.value='warehouse';origin.dispatchEvent(new w.Event('change'));
+  await tick();
+  w.state.activeCharId = 2;
+  releaseStorage({storage:{items:[{itemId:10}]}});
+  await tick();
+  assert.equal(select.options.length,0);
+  w.state.activeCharId = 1;
   w.eval('mountSupplyControls();');
   assert.equal(w.document.querySelectorAll('[data-roi-supply]').length,1);
-  console.log('PASS 星號入口、名稱搜尋、空結果、裝備圖示、身上來源與重複掛載');
+  console.log('PASS 星號入口、名稱與ID搜尋、空結果、裝備圖示、身上來源、切角防護與重複掛載');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>w.close());

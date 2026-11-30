@@ -5,16 +5,22 @@
     if (def?.category !== 'equipment' || def.noRefine || !def.refineable) return [];
     return (def.weaponType != null ? pack.refine.weapon[def.weaponLevel || 1] : pack.refine.armor) || [];
   }
+  function refineSafeLimit(pack, id) {
+    const steps = refineSteps(pack, id);
+    const unsafeAt = steps.findIndex((st) => st.rate < 100);
+    return unsafeAt < 0 ? steps.length : unsafeAt;
+  }
   function supplyPlan(pack, storage, s, id, min, max, target, enriched, skillOre = null, source = 'warehouse') {
     const rows = storage.items;
     if (!Number.isFinite(s.weight) || s.weight < 0 || !(s.derived?.weightMax > 0) || s.activity === 'dead') throw Error('無法核對負重或活動狀態');
     const fee = storage.fees?.[s.mapId];
-    if (!Number.isFinite(fee) || fee < 0) throw Error('目前地圖無法領倉');
+    const hasStorageFee = Number.isFinite(fee) && fee >= 0;
+    if (source !== 'backpack' && !hasStorageFee) throw Error('目前地圖無法領倉');
     const inv = s.inventory, steps = refineSteps(pack,id);
     const equipmentSource = source === 'backpack' ? inv : rows;
     const candidates = equipmentSource.filter(x => x.itemId === id && plainRefineItem(x) &&
       (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target)
-      .sort((a,b) => (b.refine || 0) - (a.refine || 0) || a.sid-b.sid);
+      .sort((a,b) => (b.refine || 0) - (a.refine || 0) || (a.sid ?? a.uid ?? 0) - (b.sid ?? b.uid ?? 0));
     const weight = item => {
       const w = pack.items.get(item)?.weight;
       if (!Number.isFinite(w) || w < 0) throw Error('缺少物品重量');
@@ -22,6 +28,7 @@
     };
     function fit(equipment, needs, price) {
       const incoming = source === 'backpack' ? [] : equipment;
+      if (incoming.some(x => !Number.isSafeInteger(x.sid) || x.sid <= 0)) return null;
       const picks = incoming.map(x => ({sid:x.sid,qty:1}));
       let units = Math.round(s.weight*10) + incoming.length*weight(id), slots = inv.length + incoming.length;
       const stacks = new Set(inv.map(x => JSON.stringify([x.itemId,!!x.locked,!!x.bound,x.expiresWallMs ?? 0])));
@@ -29,7 +36,7 @@
         let left = count - inv.filter(x => x.itemId === ore).reduce((n,x)=>n+x.qty,0);
         for (const x of rows) {
           if (left <= 0) break;
-          if (x.itemId !== ore || x.locked) continue;
+          if (x.itemId !== ore || x.locked || !Number.isSafeInteger(x.sid) || x.sid <= 0 || !Number.isSafeInteger(x.qty) || x.qty <= 0) continue;
           const qty = Math.min(left,x.qty), key = JSON.stringify([ore,false,!!x.bound,x.expiresWallMs ?? 0]);
           picks.push({sid:x.sid,qty});
           if (!stacks.has(key)) { stacks.add(key); slots++; }
@@ -37,6 +44,7 @@
         }
         if (left > 0) return null;
       }
+      if (picks.length && !hasStorageFee) return null;
       if (!(units < s.derived?.weightMax*9) || slots > 100 || !(price+(picks.length ? fee : 0) <= s.character.zeny) || picks.length > 100) return null;
       return {equipment,needs,price,picks};
     }
@@ -55,11 +63,14 @@
     }
     return best;
   }
-  function supplyRefineCommand(item, options, snapshot) {
-    const command = {type:'refineTo', scope:'one', uid:item.uid, target:options.target, overSafe:true};
-    // The native UI omits disabled optional flags. The server accepts true when enabled.
-    if (options.enriched) command.enriched = true;
-    if (Object.values(snapshot.equipment || {}).includes(item.uid)) command.includeWorn = true;
+  function supplyRefineCommand(item, options, _snapshot, pack = refinePack) {
+    const command = {type:'refineTo', scope:'one', uid:item.uid, target:options.target};
+    const safe = pack ? refineSafeLimit(pack, item.itemId) : 0;
+    // Match native refineTo wire format: omit disabled optional flags, and omit includeWorn when scope === 'one'.
+    if (options.target > safe) {
+      command.overSafe = true;
+      if (options.enriched) command.enriched = true;
+    }
     return command;
   }
   async function supplyRun(ctx, opts, status) {
@@ -106,15 +117,17 @@
           if (!batch) {status('已處理 '+count+' 件；剩餘庫存、負重、格數或費用不足一組');return;}
           if (!confirmed) {
             const ore=[...batch.needs].map(([id,n])=>refinePack.items.get(id).name+' ×'+n).join('、');
-            if (!confirm((opts.source === 'backpack' ? '精煉身上裝備 ' : '循環領取 ')+refinePack.items.get(opts.id).name+' 衝到 +'+opts.target+'。本批 '+batch.equipment.length+' 件，需 '+ore+'、最多 '+batch.price+' Zeny（領倉另計費）。超過安全值可能損壞。繼續？')) return;
+            const feeNote = batch.picks.length ? '（領倉另計費）' : '';
+            if (!confirm((opts.source === 'backpack' ? '精煉身上裝備 ' : '循環領取 ')+refinePack.items.get(opts.id).name+' 衝到 +'+opts.target+'。本批 '+batch.equipment.length+' 件，需 '+ore+'、最多 '+batch.price+' Zeny'+feeNote+'。超過安全值可能損壞。繼續？')) return;
             confirmed=true;
           }
           const before=new Set(s.inventory.map(x=>x.uid));
           if (batch.picks.length) s=await command({type:'storageWithdraw',items:batch.picks});
           const selectedUids = new Set(batch.equipment.map(x => x.uid));
-          const fresh=s.inventory.filter(x=>x.itemId===opts.id && (opts.source === 'backpack' ? selectedUids.has(x.uid) : !before.has(x.uid)));
+          const fresh=s.inventory.filter(x=>x.itemId===opts.id && (opts.source === 'backpack' ? selectedUids.has(x.uid) : !before.has(x.uid)))
+            .sort((a,b)=>(b.refine||0)-(a.refine||0) || a.uid-b.uid);
           if (fresh.length!==batch.equipment.length || fresh.some(x=>!plainRefineItem(x)) ||
-              fresh.map(x=>x.refine||0).sort().join()!==batch.equipment.map(x=>x.refine||0).sort().join()) throw Error('領取裝備與預覽不符');
+              fresh.map(x=>x.refine||0).sort((a,b)=>a-b).join()!==batch.equipment.map(x=>x.refine||0).sort((a,b)=>a-b).join()) throw Error('領取裝備與預覽不符');
           for(const [id,n] of batch.needs) if(s.inventory.filter(x=>x.itemId===id).reduce((a,x)=>a+x.qty,0)<n) throw Error('材料尚未入帳');
           for(const x of fresh) {
             s=await command(supplyRefineCommand(x,opts,s));

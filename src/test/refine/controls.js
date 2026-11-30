@@ -35,13 +35,13 @@
       icon.hidden = true;
       get('item').parentElement.firstChild.textContent = '裝備 ';
       get('item').parentElement.before(source, search, icon);
-      let availableIds = [];
+      let availableIds = [], loadSeq = 0, activeSource = source.value;
       const renderChoices = () => {
         const previous = get('item').value;
         const query = search.value.trim().toLocaleLowerCase();
         const ids = availableIds.filter(id => String(id).includes(query) ||
-          refinePack.items.get(id).name.toLocaleLowerCase().includes(query));
-        get('item').replaceChildren(...ids.map(id => new Option(refinePack.items.get(id).name, id)));
+          (refinePack?.items?.get(id)?.name || '').toLocaleLowerCase().includes(query));
+        get('item').replaceChildren(...ids.map(id => new Option(refinePack?.items?.get(id)?.name || ('#' + id), id)));
         if (ids.some(id => String(id) === previous)) get('item').value = previous;
         get('item').dispatchEvent(new Event('change'));
       };
@@ -54,11 +54,11 @@
       };
       const loadChoices = invoke(async()=>{
         if (supplySession) throw Error('精煉進行中，請先停止');
-        const actor = state.activeCharId, epoch = refineIdentityEpoch, selectedSource = source.value;
+        const seq = ++loadSeq, actor = state.activeCharId, epoch = refineIdentityEpoch, selectedSource = source.value;
         refinePack=await loadLootPack();
         const items = selectedSource === 'warehouse' ? (await partyApiJson('/api/storage')).storage.items
           : readBackpackContext(true)?.s.inventory;
-        if (!items || actor !== state.activeCharId || epoch !== refineIdentityEpoch ||
+        if (!items || seq !== loadSeq || supplySession || actor !== state.activeCharId || epoch !== refineIdentityEpoch ||
             source.value !== selectedSource || !panel.isConnected) return;
         availableIds = [...new Set(items.filter(plainRefineItem).map(x=>x.itemId))].filter(id=>refineSteps(refinePack,id).length);
         renderChoices();
@@ -66,6 +66,12 @@
       });
       get('load').onclick = loadChoices;
       source.onchange = () => {
+        if (supplySession) {
+          source.value = activeSource;
+          status('精煉進行中，請先停止');
+          return;
+        }
+        activeSource = source.value;
         availableIds = [];
         renderChoices();
         get('load').textContent = source.value === 'warehouse' ? '讀取倉庫' : '讀取身上裝備';
@@ -75,7 +81,7 @@
       get('stop').onclick=()=>{if(supplySession)supplySession.stop=true;};
       get('start').onclick=invoke(async()=>{
         const opts={source:source.value,id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked};
-        if(!opts.id || ![opts.min,opts.max,opts.target].every(Number.isInteger) || opts.target<1 || opts.target>10 || opts.min<0 || opts.max>9 || opts.max<opts.min) throw Error('請讀取倉庫並確認精煉範圍');
+        if(!opts.id || ![opts.min,opts.max,opts.target].every(Number.isInteger) || opts.target<1 || opts.target>10 || opts.min<0 || opts.max>9 || opts.max<opts.min || opts.min>=opts.target) throw Error('請先讀取裝備並確認精煉範圍');
         await supplyRun(readBackpackContext(true),opts,status);
       });
       panel.showSmith=async uid=>{
