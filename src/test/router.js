@@ -1,5 +1,5 @@
 
-  const hasActiveOperation = () => cartShortcutBusy || whBoxOpenBusy || partyMoveActive !== null;
+  const hasActiveOperation = () => !!supplySession || cartShortcutBusy || whBoxOpenBusy || partyMoveActive !== null;
   const isActiveWindow = () => hasActiveOperation() ||
     (!document.hidden && (document.hasFocus() || performance.now() - lastInteractionAt <= TIMING.recentInteraction));
 
@@ -96,6 +96,7 @@
       rareKnownRoots.size > 0 ||
       legends.some((t) => /^必撿稀有掉落/.test(t))
     ) mountSettingsTools();
+    mountSupplyControls();
     syncPartyMoveBar();
     if (legends.some((t) => /^倉庫/.test(t))) { refreshWarehouse(); refreshWarehouseBoxOpener(); }
     if (legends.some((t) => /的攤位/.test(t)) || mktPanel.isConnected || townResultsTable) syncMktMount();

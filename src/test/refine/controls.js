@@ -1,0 +1,69 @@
+  function mountSupplyControls() {
+    if(document.hidden || !document.querySelector('input[aria-label="搜尋物品"]')) return;
+    const b=readFiberForUi(()=>readBackpackContext());
+    if(!b) return;
+    let panel=b.host.querySelector('[data-roi-supply]');
+    if(panel && panel.dataset.actor!==String(state.activeCharId)) {panel.remove();panel=null;}
+    if(!panel) {
+      panel=document.createElement('details');
+      panel.dataset.roiSupply='';
+      panel.dataset.actor=String(state.activeCharId);
+      panel.className='xp-sunken';
+      panel.innerHTML='<summary>背景領料精煉</summary><div><label>倉庫裝備 <select data-item></select></label> <button type="button" data-load>讀取倉庫</button> <label>起始 +<input data-min type="number" min="0" max="9" value="0" size="2"></label> ～ <input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9"> <label>目標 +<input data-target type="number" min="1" max="10" value="6"></label> <label><input type="checkbox" data-rich>安全值以上用濃縮礦</label> <button type="button" data-start>領料並精煉</button></div><div data-smith hidden><b>神工匠武器精練</b> <select aria-label="技能模式" data-mode><option value="single">單件 +1</option><option value="round">所選輪流 +1</option><option value="target">所選衝到目標值</option></select> <label>目標 +<input type="number" data-sgoal min="1" max="10" value="7"></label> <label><input type="checkbox" data-restock checked>背景補料</label> <label><input type="checkbox" data-continue checked>失敗繼續下一件</label> <div data-list></div><button type="button" data-forge>開始技能精練</button></div><button type="button" data-stop>停止</button> <span role="status"></span>';
+      for(const el of panel.querySelectorAll('input[type=number]')) el.style.width='3.5em';
+      for(const el of panel.querySelectorAll('button')) el.className='xp-btn small';
+      b.host.prepend(panel);
+      const get=k=>panel.querySelector('[data-'+k+']');
+      const status=msg=>{panel.querySelector('[role=status]').textContent=msg;};
+      const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message);}};
+      get('load').onclick=invoke(async()=>{
+        refinePack=await loadLootPack();
+        const {storage}=await partyApiJson('/api/storage');
+        const ids=[...new Set(storage.items.filter(plainRefineItem).map(x=>x.itemId))].filter(id=>refineSteps(refinePack,id).length);
+        get('item').replaceChildren(...ids.map(id=>new Option(refinePack.items.get(id).name,id)));
+        status('可選 '+ids.length+' 種裝備');
+      });
+      get('stop').onclick=()=>{if(supplySession)supplySession.stop=true;};
+      get('start').onclick=invoke(async()=>{
+        const opts={id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked};
+        if(!opts.id || ![opts.min,opts.max,opts.target].every(Number.isInteger) || opts.target<1 || opts.target>10 || opts.min<0 || opts.max>9 || opts.max<opts.min) throw Error('請讀取倉庫並確認精煉範圍');
+        await supplyRun(readBackpackContext(true),opts,status);
+      });
+      panel.showSmith=async uid=>{
+        refinePack=await loadLootPack();
+        const current=readBackpackContext(true);
+        if(!current || !panel.isConnected)return;
+        const skill=current.s.character.skills?.WS_WEAPONREFINE || 0;
+        const items=current.s.inventory.filter(x=>!x.locked && !x.unidentified && !x.broken && refinePack.items.get(x.itemId)?.weaponType!=null && (x.refine||0)<skill);
+        if(!items.some(x=>x.uid===uid))return;
+        panel.open=true;get('smith').hidden=false;
+        const list=get('list');list.replaceChildren();
+        for(const x of items) {
+          const label=document.createElement('label'), cb=document.createElement('input');
+          cb.type='checkbox';cb.value=x.uid;cb.checked=x.uid===uid;
+          cb.dataset.spec=JSON.stringify([x.itemId,x.refine||0,x.cards||[],x.forged??null,!!x.bound]);
+          cb.onclick=e=>{if(e.ctrlKey||e.metaKey)for(const other of list.querySelectorAll('input'))if(other.dataset.spec===cb.dataset.spec)other.checked=cb.checked;};
+          label.append(cb,' +'+(x.refine||0)+' '+refinePack.items.get(x.itemId).name+' ');list.append(label);
+        }
+        get('forge').onclick=invoke(async()=>{
+          const mode=get('mode').value, target=mode==='target'?+get('sgoal').value:skill;
+          const uids=mode==='single'?[uid]:[...list.querySelectorAll('input:checked')].map(el=>+el.value);
+          if(!uids.length || !Number.isInteger(target)||target<1||target>skill)throw Error('請確認武器與技能可達目標');
+          await supplyRun(readBackpackContext(true),{skill:true,uids,target,repeat:mode==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
+        });
+      };
+    }
+    const skill=b.s.character.skills?.WS_WEAPONREFINE || 0;
+    for(const r of b.rows){
+      const container=b.modern?r.row:r.row.firstElementChild;
+      if(!container)continue;
+      const existing=container.querySelector('[data-roi-hammer]');
+      if(!skill || r.cat!=='weapon'||!r.st||r.st.locked||r.st.unidentified||r.st.broken||(r.st.refine||0)>=skill){existing?.remove();continue;}
+      if(existing?.dataset.roiHammer===String(r.uid))continue;
+      existing?.remove();
+      const hammer=document.createElement('button');hammer.type='button';hammer.className='xp-btn small';hammer.dataset.roiHammer=r.uid;
+      hammer.textContent='🔨';hammer.title='神工匠武器精練';hammer.setAttribute('aria-label','神工匠精練 '+r.name);
+      hammer.onclick=e=>{e.stopPropagation();panel.showSmith(r.uid).catch(err=>{panel.open=true;panel.querySelector('[role=status]').textContent=err.message;});};
+      container.append(hammer);
+    }
+  }

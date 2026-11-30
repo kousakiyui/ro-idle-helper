@@ -50,6 +50,7 @@
         maps: new Map(pack.maps.map((map) => [map.id, map])),
         monsters: new Map([...(pack.summons ?? []), ...pack.monsters].map((monster) => [monster.id, monster])),
         items: itemsMap,
+        refineServices: pack.refineServices,
         refine: pack.refine
       };
     }).catch((error) => { lootPack = null; throw error; });

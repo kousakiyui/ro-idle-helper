@@ -238,7 +238,7 @@
       <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.18 測試版</span>
+          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.19 測試版</span>
           <button id="ro-min-btn" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs">

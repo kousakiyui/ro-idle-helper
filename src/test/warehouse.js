@@ -856,7 +856,7 @@
   }
 
   function openWarehouseBoxDialog(field, itemId, fallbackName, fallbackStock) {
-    if (whBoxOpenBusy) return;
+    if (whBoxOpenBusy || supplySession) return;
     document.querySelector('[data-roi-wh-box-dialog]')?.remove();
 
     const dlg = document.createElement('dialog');
@@ -929,7 +929,7 @@
 
     for (const btn of dlg.querySelectorAll('[data-box-preset]')) {
       btn.onclick = () => {
-        if (whBoxOpenBusy) return;
+        if (whBoxOpenBusy || supplySession) return;
         const val = btn.dataset.boxPreset === 'all' ? currentStock : Math.min(currentStock, Number(btn.dataset.boxPreset));
         qtyInput.value = String(Math.max(1, val));
       };
@@ -950,7 +950,7 @@
       statusEl.textContent = '⏹ 正在停止開箱並收尾…';
     };
     closeBtn.onclick = () => {
-      if (whBoxOpenBusy) return;
+      if (whBoxOpenBusy || supplySession) return;
       dlg.close();
     };
     dlg.addEventListener('cancel', (e) => {
@@ -959,7 +959,7 @@
     dlg.addEventListener('close', () => dlg.remove());
 
     startBtn.onclick = async () => {
-      if (whBoxOpenBusy) return;
+      if (whBoxOpenBusy || supplySession) return;
       const targetCount = Math.floor(Number(qtyInput.value));
       if (!Number.isSafeInteger(targetCount) || targetCount < 1) {
         statusEl.textContent = '⚠️ 請輸入有效的開箱數量';

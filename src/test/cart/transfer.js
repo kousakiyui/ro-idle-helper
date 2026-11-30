@@ -116,5 +116,5 @@
 
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!cartShortcutBusy) void putStackInCart(root, inventoryTab, cartTab, stack);
+    if (!supplySession && !cartShortcutBusy) void putStackInCart(root, inventoryTab, cartTab, stack);
   }, true);

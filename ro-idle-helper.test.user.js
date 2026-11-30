@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RO Idle 便利助手｜測試版
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.5.8.18
+// @version      3.5.8.19
 // @description  整合倉庫保護、跨城查價、掛機設定、全裝備精煉傷害標記、露天懸浮完整數值與插卡檢視及角色收支統計與個人 MVP 時刻表。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -2272,7 +2272,7 @@
   }
 
   function openWarehouseBoxDialog(field, itemId, fallbackName, fallbackStock) {
-    if (whBoxOpenBusy) return;
+    if (whBoxOpenBusy || supplySession) return;
     document.querySelector('[data-roi-wh-box-dialog]')?.remove();
 
     const dlg = document.createElement('dialog');
@@ -2345,7 +2345,7 @@
 
     for (const btn of dlg.querySelectorAll('[data-box-preset]')) {
       btn.onclick = () => {
-        if (whBoxOpenBusy) return;
+        if (whBoxOpenBusy || supplySession) return;
         const val = btn.dataset.boxPreset === 'all' ? currentStock : Math.min(currentStock, Number(btn.dataset.boxPreset));
         qtyInput.value = String(Math.max(1, val));
       };
@@ -2366,7 +2366,7 @@
       statusEl.textContent = '⏹ 正在停止開箱並收尾…';
     };
     closeBtn.onclick = () => {
-      if (whBoxOpenBusy) return;
+      if (whBoxOpenBusy || supplySession) return;
       dlg.close();
     };
     dlg.addEventListener('cancel', (e) => {
@@ -2375,7 +2375,7 @@
     dlg.addEventListener('close', () => dlg.remove());
 
     startBtn.onclick = async () => {
-      if (whBoxOpenBusy) return;
+      if (whBoxOpenBusy || supplySession) return;
       const targetCount = Math.floor(Number(qtyInput.value));
       if (!Number.isSafeInteger(targetCount) || targetCount < 1) {
         statusEl.textContent = '⚠️ 請輸入有效的開箱數量';
@@ -2740,6 +2740,7 @@
         maps: new Map(pack.maps.map((map) => [map.id, map])),
         monsters: new Map([...(pack.summons ?? []), ...pack.monsters].map((monster) => [monster.id, monster])),
         items: itemsMap,
+        refineServices: pack.refineServices,
         refine: pack.refine
       };
     }).catch((error) => { lootPack = null; throw error; });
@@ -3269,6 +3270,216 @@
     const candidates = [...root.querySelectorAll(selector)].filter((el) => visible(el) && match(el));
     return candidates.length === 1 ? candidates[0] : null;
   };
+  let refinePack = null, supplySession = null;
+  const plainRefineItem = x => !x.locked && !x.bound && !x.broken && !x.unidentified && !x.forged && !x.cards?.some(Boolean);
+  function refineSteps(pack, id) {
+    const def = pack.items.get(id);
+    if (def?.category !== 'equipment' || def.noRefine || !def.refineable) return [];
+    return (def.weaponType != null ? pack.refine.weapon[def.weaponLevel || 1] : pack.refine.armor) || [];
+  }
+  function supplyPlan(pack, storage, s, id, min, max, target, enriched, skillOre = null) {
+    const rows = storage.items;
+    if (!Number.isFinite(s.weight) || s.weight < 0 || !(s.derived?.weightMax > 0) || s.activity === 'dead') throw Error('無法核對負重或活動狀態');
+    const fee = storage.fees?.[s.mapId];
+    if (!Number.isFinite(fee) || fee < 0) throw Error('目前地圖無法領倉');
+    const inv = s.inventory, steps = refineSteps(pack,id);
+    const candidates = rows.filter(x => x.itemId === id && plainRefineItem(x) &&
+      (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target)
+      .sort((a,b) => (b.refine || 0) - (a.refine || 0) || a.sid-b.sid);
+    const weight = item => {
+      const w = pack.items.get(item)?.weight;
+      if (!Number.isFinite(w) || w < 0) throw Error('缺少物品重量');
+      return Math.round(w*10);
+    };
+    function fit(equipment, needs, price) {
+      const picks = equipment.map(x => ({sid:x.sid,qty:1}));
+      let units = Math.round(s.weight*10) + equipment.length*weight(id), slots = inv.length + equipment.length;
+      const stacks = new Set(inv.map(x => JSON.stringify([x.itemId,!!x.locked,!!x.bound,x.expiresWallMs ?? 0])));
+      for (const [ore,count] of needs) {
+        let left = count - inv.filter(x => x.itemId === ore).reduce((n,x)=>n+x.qty,0);
+        for (const x of rows) {
+          if (left <= 0) break;
+          if (x.itemId !== ore || x.locked) continue;
+          const qty = Math.min(left,x.qty), key = JSON.stringify([ore,false,!!x.bound,x.expiresWallMs ?? 0]);
+          picks.push({sid:x.sid,qty});
+          if (!stacks.has(key)) { stacks.add(key); slots++; }
+          units += qty*weight(ore); left -= qty;
+        }
+        if (left > 0) return null;
+      }
+      if (!(units < s.derived?.weightMax*9) || slots > 100 || !(price+fee <= s.character.zeny) || picks.length > 100) return null;
+      return {equipment,needs,price,picks};
+    }
+    if (skillOre) return fit([],new Map([[skillOre,1]]),0);
+    let best=null, needs=new Map(), price=0;
+    for (const x of candidates) {
+      for (let i=x.refine || 0;i<target;i++) {
+        const normal=steps[i], step=enriched && normal?.rate < 100 && normal.enriched ? normal.enriched : normal;
+        if (!Number.isInteger(step?.material) || !Number.isFinite(step.price ?? normal?.price)) throw Error('無法確認逐階精煉材料或費用');
+        needs.set(step.material,(needs.get(step.material)||0)+1);
+        price+=step.price ?? normal.price;
+      }
+      const batch=fit([...(best?.equipment || []),x],new Map(needs),price);
+      if (!batch) break;
+      best=batch;
+    }
+    return best;
+  }
+  async function supplyRun(ctx, opts, status) {
+    if (!ctx || hasActiveOperation()) throw Error('其他操作進行中');
+    const actor=Number(state.activeCharId), epoch=refineIdentityEpoch, map=ctx.s.mapId, name=ctx.s.character.name;
+    const session={stop:false};
+    supplySession=session;
+    const halt=()=>{if(document.hidden) session.stop=true;};
+    document.addEventListener('visibilitychange',halt);
+    let view, sentAt=-Infinity;
+    const check=()=>{
+      if (!actor || session.stop || document.hidden || !ctx.host.isConnected || epoch!==refineIdentityEpoch || actor!==Number(state.activeCharId)) throw Error('角色、頁面已切換或已停止');
+    };
+    const accept=v=>{
+      check();
+      if (+v?.characterId!==actor || v.snapshot?.character?.name!==name || v.snapshot.mapId!==map || !Number.isSafeInteger(v.commandRevision)) throw Error('無法核對角色與地圖');
+      view=v; return v.snapshot;
+    };
+    const read=async()=>accept(await partyApiJson('/api/characters/'+actor+'?deferCatchup=1'));
+    const command=async cmd=>{
+      await sleep(Math.max(0,1000-performance.now()+sentAt)); check(); sentAt=performance.now();
+      const res=await partyCommand(actor,cmd,view.commandRevision);
+      check();
+      // Some command responses omit the complete character view. Read it once without resubmitting.
+      if (!res.view?.characterId || !res.view?.snapshot) return read();
+      return accept(res.view);
+    };
+    let count=0;
+    try {
+      let s=await read();
+      if (!opts.skill) {
+        if (!refinePack.refineServices?.[map]) throw Error('目前城鎮沒有精煉服務');
+        let confirmed=false;
+        while(true) {
+          const {storage}=await partyApiJson('/api/storage'); s=await read();
+          const batch=supplyPlan(refinePack,storage,s,opts.id,opts.min,opts.max,opts.target,opts.enriched);
+          if (!batch) {status('已處理 '+count+' 件；剩餘庫存、負重、格數或費用不足一組');return;}
+          if (!confirmed) {
+            const ore=[...batch.needs].map(([id,n])=>refinePack.items.get(id).name+' ×'+n).join('、');
+            if (!confirm('循環領取 '+refinePack.items.get(opts.id).name+' 衝到 +'+opts.target+'。本批 '+batch.equipment.length+' 件，需 '+ore+'、最多 '+batch.price+' Zeny（另計領倉費）。超過安全值可能損壞。繼續？')) return;
+            confirmed=true;
+          }
+          const before=new Set(s.inventory.map(x=>x.uid));
+          s=await command({type:'storageWithdraw',items:batch.picks});
+          const fresh=s.inventory.filter(x=>!before.has(x.uid)&&x.itemId===opts.id);
+          if (fresh.length!==batch.equipment.length || fresh.some(x=>!plainRefineItem(x)) ||
+              fresh.map(x=>x.refine||0).sort().join()!==batch.equipment.map(x=>x.refine||0).sort().join()) throw Error('領取裝備與預覽不符');
+          for(const [id,n] of batch.needs) if(s.inventory.filter(x=>x.itemId===id).reduce((a,x)=>a+x.qty,0)<n) throw Error('材料尚未入帳');
+          for(const x of fresh) {
+            s=await command({type:'refineTo',scope:'one',uid:x.uid,target:opts.target,overSafe:true,enriched:opts.enriched});
+            const item=s.inventory.find(y=>y.uid===x.uid);
+            if(item && (item.refine||0)<opts.target) throw Error('精煉部分完成，請核對費用與裝備資格');
+            status('已處理 '+(++count)+' 件');
+          }
+        }
+      }
+      if (!confirm('神工匠精煉 '+opts.uids.length+' 件武器，失敗可能損壞裝備與插卡。繼續？')) return;
+      const queue=[...opts.uids];
+      while(queue.length) {
+        const uid=queue.shift(), item=s.inventory.find(x=>x.uid===uid);
+        if(!item || item.locked || item.broken || item.unidentified) throw Error('選取武器已變動');
+        const level=item.refine || 0, ability=s.character.skills?.WS_WEAPONREFINE || 0;
+        if(level>=opts.target || level>=ability) continue;
+        const def=refinePack.items.get(item.itemId), ore=refineSteps(refinePack,item.itemId)[level]?.material;
+        if(def?.weaponType==null || !ore || !(s.character.sp>=5)) throw Error('技能、SP 或材料規則不足');
+        const qty=()=>s.inventory.filter(x=>x.itemId===ore).reduce((n,x)=>n+x.qty,0);
+        if(!qty() && opts.restock) {
+          const {storage}=await partyApiJson('/api/storage');s=await read();
+          const plan=supplyPlan(refinePack,storage,s,item.itemId,0,0,1,false,ore);
+          if(plan?.picks.length) s=await command({type:'storageWithdraw',items:plan.picks});
+        }
+        if(!qty()) throw Error('精煉材料不足');
+        const before=qty(), sp=s.character.sp;
+        s=await command({type:'refine',uid,skill:true});
+        const result=s.inventory.find(x=>x.uid===uid);
+        if(result && result.refine===level+1) {
+          if(opts.repeat && result.refine<opts.target) queue.push(uid);
+        } else {
+          if(!(qty()<before && s.character.sp<=sp-5) || (result && (result.refine||0)>level)) throw Error('精煉結果不明');
+          if(!opts.keepGoing) throw Error('武器精煉失敗');
+        }
+        status('已處理 '+(++count)+' 次');
+      }
+    } finally {
+      document.removeEventListener('visibilitychange',halt);
+      supplySession=null;
+    }
+  }
+  function mountSupplyControls() {
+    if(document.hidden || !document.querySelector('input[aria-label="搜尋物品"]')) return;
+    const b=readFiberForUi(()=>readBackpackContext());
+    if(!b) return;
+    let panel=b.host.querySelector('[data-roi-supply]');
+    if(panel && panel.dataset.actor!==String(state.activeCharId)) {panel.remove();panel=null;}
+    if(!panel) {
+      panel=document.createElement('details');
+      panel.dataset.roiSupply='';
+      panel.dataset.actor=String(state.activeCharId);
+      panel.className='xp-sunken';
+      panel.innerHTML='<summary>背景領料精煉</summary><div><label>倉庫裝備 <select data-item></select></label> <button type="button" data-load>讀取倉庫</button> <label>起始 +<input data-min type="number" min="0" max="9" value="0" size="2"></label> ～ <input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9"> <label>目標 +<input data-target type="number" min="1" max="10" value="6"></label> <label><input type="checkbox" data-rich>安全值以上用濃縮礦</label> <button type="button" data-start>領料並精煉</button></div><div data-smith hidden><b>神工匠武器精練</b> <select aria-label="技能模式" data-mode><option value="single">單件 +1</option><option value="round">所選輪流 +1</option><option value="target">所選衝到目標值</option></select> <label>目標 +<input type="number" data-sgoal min="1" max="10" value="7"></label> <label><input type="checkbox" data-restock checked>背景補料</label> <label><input type="checkbox" data-continue checked>失敗繼續下一件</label> <div data-list></div><button type="button" data-forge>開始技能精練</button></div><button type="button" data-stop>停止</button> <span role="status"></span>';
+      for(const el of panel.querySelectorAll('input[type=number]')) el.style.width='3.5em';
+      for(const el of panel.querySelectorAll('button')) el.className='xp-btn small';
+      b.host.prepend(panel);
+      const get=k=>panel.querySelector('[data-'+k+']');
+      const status=msg=>{panel.querySelector('[role=status]').textContent=msg;};
+      const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message);}};
+      get('load').onclick=invoke(async()=>{
+        refinePack=await loadLootPack();
+        const {storage}=await partyApiJson('/api/storage');
+        const ids=[...new Set(storage.items.filter(plainRefineItem).map(x=>x.itemId))].filter(id=>refineSteps(refinePack,id).length);
+        get('item').replaceChildren(...ids.map(id=>new Option(refinePack.items.get(id).name,id)));
+        status('可選 '+ids.length+' 種裝備');
+      });
+      get('stop').onclick=()=>{if(supplySession)supplySession.stop=true;};
+      get('start').onclick=invoke(async()=>{
+        const opts={id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked};
+        if(!opts.id || ![opts.min,opts.max,opts.target].every(Number.isInteger) || opts.target<1 || opts.target>10 || opts.min<0 || opts.max>9 || opts.max<opts.min) throw Error('請讀取倉庫並確認精煉範圍');
+        await supplyRun(readBackpackContext(true),opts,status);
+      });
+      panel.showSmith=async uid=>{
+        refinePack=await loadLootPack();
+        const current=readBackpackContext(true);
+        if(!current || !panel.isConnected)return;
+        const skill=current.s.character.skills?.WS_WEAPONREFINE || 0;
+        const items=current.s.inventory.filter(x=>!x.locked && !x.unidentified && !x.broken && refinePack.items.get(x.itemId)?.weaponType!=null && (x.refine||0)<skill);
+        if(!items.some(x=>x.uid===uid))return;
+        panel.open=true;get('smith').hidden=false;
+        const list=get('list');list.replaceChildren();
+        for(const x of items) {
+          const label=document.createElement('label'), cb=document.createElement('input');
+          cb.type='checkbox';cb.value=x.uid;cb.checked=x.uid===uid;
+          cb.dataset.spec=JSON.stringify([x.itemId,x.refine||0,x.cards||[],x.forged??null,!!x.bound]);
+          cb.onclick=e=>{if(e.ctrlKey||e.metaKey)for(const other of list.querySelectorAll('input'))if(other.dataset.spec===cb.dataset.spec)other.checked=cb.checked;};
+          label.append(cb,' +'+(x.refine||0)+' '+refinePack.items.get(x.itemId).name+' ');list.append(label);
+        }
+        get('forge').onclick=invoke(async()=>{
+          const mode=get('mode').value, target=mode==='target'?+get('sgoal').value:skill;
+          const uids=mode==='single'?[uid]:[...list.querySelectorAll('input:checked')].map(el=>+el.value);
+          if(!uids.length || !Number.isInteger(target)||target<1||target>skill)throw Error('請確認武器與技能可達目標');
+          await supplyRun(readBackpackContext(true),{skill:true,uids,target,repeat:mode==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
+        });
+      };
+    }
+    const skill=b.s.character.skills?.WS_WEAPONREFINE || 0;
+    for(const r of b.rows){
+      const container=b.modern?r.row:r.row.firstElementChild;
+      if(!container)continue;
+      const existing=container.querySelector('[data-roi-hammer]');
+      if(!skill || r.cat!=='weapon'||!r.st||r.st.locked||r.st.unidentified||r.st.broken||(r.st.refine||0)>=skill){existing?.remove();continue;}
+      if(existing?.dataset.roiHammer===String(r.uid))continue;
+      existing?.remove();
+      const hammer=document.createElement('button');hammer.type='button';hammer.className='xp-btn small';hammer.dataset.roiHammer=r.uid;
+      hammer.textContent='🔨';hammer.title='神工匠武器精練';hammer.setAttribute('aria-label','神工匠精練 '+r.name);
+      hammer.onclick=e=>{e.stopPropagation();panel.showSmith(r.uid).catch(err=>{panel.open=true;panel.querySelector('[role=status]').textContent=err.message;});};
+      container.append(hammer);
+    }
+  }
 
   function waitForUi(check, options = {}) {
     const { root = document.body, timeout = 2400, shouldAbort = () => false } = options;
@@ -3387,7 +3598,7 @@
 
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!cartShortcutBusy) void putStackInCart(root, inventoryTab, cartTab, stack);
+    if (!supplySession && !cartShortcutBusy) void putStackInCart(root, inventoryTab, cartTab, stack);
   }, true);
 
   let mktView = false, mktAuto15s = false, mktAutoTimer = null;
@@ -4431,7 +4642,7 @@
       <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.18 測試版</span>
+          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.19 測試版</span>
           <button id="ro-min-btn" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs">
@@ -5461,7 +5672,7 @@
     if (group.nextElementSibling !== bar) group.after(bar);
   }
 
-  const hasActiveOperation = () => cartShortcutBusy || whBoxOpenBusy || partyMoveActive !== null;
+  const hasActiveOperation = () => !!supplySession || cartShortcutBusy || whBoxOpenBusy || partyMoveActive !== null;
   const isActiveWindow = () => hasActiveOperation() ||
     (!document.hidden && (document.hasFocus() || performance.now() - lastInteractionAt <= TIMING.recentInteraction));
 
@@ -5558,6 +5769,7 @@
       rareKnownRoots.size > 0 ||
       legends.some((t) => /^必撿稀有掉落/.test(t))
     ) mountSettingsTools();
+    mountSupplyControls();
     syncPartyMoveBar();
     if (legends.some((t) => /^倉庫/.test(t))) { refreshWarehouse(); refreshWarehouseBoxOpener(); }
     if (legends.some((t) => /的攤位/.test(t)) || mktPanel.isConnected || townResultsTable) syncMktMount();

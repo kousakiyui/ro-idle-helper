@@ -17,6 +17,8 @@ const sourceFiles = [
   'rare.js',
   'settings/loot.js',
   'refine/backpack.js',
+  'refine/supply.js',
+  'refine/controls.js',
   'cart/transfer.js',
   'market.js',
   'hud.js',
