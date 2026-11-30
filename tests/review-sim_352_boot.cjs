@@ -30,6 +30,6 @@ w.document.getElementById('ro-helper-hud')?.remove();
 return_promise = new Promise(r => setTimeout(r, 1700));
 return_promise.then(() => {
   check(`HUD 重建後 <style> 數量不變（前 ${before}，後 ${styles()}）`, styles() === before && !!w.document.getElementById('ro-helper-hud'));
-  check('跨分頁監聽已註冊：價格保護、收藏、精煉批量、稀有開關', ['warehouse-auto-protect-v1', 'roi-favorites-v1', 'roi-refine-material-batch-v1', 'roi-rare-auto-map-v1'].every(k => listeners.has(k)));
+  check('跨分頁監聽已註冊：價格保護、收藏、稀有開關', ['warehouse-auto-protect-v1', 'roi-favorites-v1', 'roi-rare-auto-map-v1'].every(k => listeners.has(k)));
   console.log(ok ? 'ALL PASS' : 'SOME FAIL'); process.exit(ok ? 0 : 1);
 });

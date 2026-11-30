@@ -55,7 +55,6 @@
     auto.checked = mktAuto15s;
     auto.disabled = !mktAuto15s && (!mktPanel.isConnected || mktPanel.hidden);
     pane.querySelector('#c-market-min').checked = mktPanel.querySelector('#roi-mkt-min').checked;
-    syncRefineSettings(pane);
   }
 
   const hudSkillControls = 'button[aria-label$=" +1"], [role="region"][aria-label="技能點預覽"], [role="region"][aria-label="屬性點預覽"]';
@@ -189,7 +188,7 @@
       <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:46px;height:46px;border-radius:50%;background:var(--roi-title);border:2px solid var(--roi-frame);color:var(--roi-info);align-items:center;justify-content:center;font-size:21px;cursor:move;box-shadow:0 8px 24px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:8px 10px;background:var(--roi-title);border-bottom:1px solid var(--roi-edge);font-weight:bold;color:var(--roi-title-text);cursor:move;" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.16 測試版</span>
+          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.17 測試版</span>
           <button id="ro-min-btn" style="background:var(--roi-selected);color:var(--roi-text);border:none;border-radius:5px;padding:2px 8px;cursor:pointer;font-weight:bold;">━</button>
         </div>
         <div style="display:flex;background:var(--roi-inset);border-bottom:1px solid var(--roi-edge);">
@@ -264,11 +263,6 @@
             <label><input type="checkbox" data-ro-pref="whAutoEquipCard"> 自動保護卡片、精煉或有洞裝備</label>
             <label><input type="checkbox" id="c-price-lock"> 掛牌價自動保護</label>
             <label>保護門檻 <input type="number" id="c-price-threshold" min="1" max="1000000000000" step="1" value="${priceOptions.threshold}"> Zeny</label>
-          </fieldset>
-          <fieldset class="ro-box"><legend>精煉</legend>
-            <label><input type="checkbox" id="ref-skip-cfm" data-roi-ref-confirm> 精煉時略過確認窗</label>
-            <label><input type="checkbox" id="ref-auto-wh" data-roi-ref-warehouse> 自動領料及存倉</label>
-            <label>每次領料 <input type="number" id="ref-material-batch" data-roi-ref-batch min="1" max="1000" step="1"> 個</label>
           </fieldset>
           <fieldset class="ro-box"><legend>攤位</legend>
             <label><input type="checkbox" data-ro-pref="mktUpperFold"> 收折手推車、開攤及紀錄</label>
@@ -536,7 +530,6 @@
       if (mktAuto15s && !input.checked) stopMktAuto('已手動停止 15s 自動整理');
       else if (!mktAuto15s && input.checked && mktPanel.isConnected && !mktPanel.hidden) startMktAuto();
     });
-    bindRefineSettings(settings, settingsStatus);
 
     document.getElementById('b-save-words').onclick = () => {
       let words;
@@ -555,7 +548,6 @@
         words: state.customProtectWords,
         wh: { marks: state.whMarks, autoLocks: state.whAutoLocks, pins: state.whPins },
         priceOptions,
-        refineMaterialBatch: refMaterialBatch,
         favs: [...mktFavs]
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });

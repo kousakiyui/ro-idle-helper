@@ -18,7 +18,6 @@ const sourceFiles = [
   'settings/loot.js',
   'refine/backpack.js',
   'cart/transfer.js',
-  'refine.js',
   'market.js',
   'hud.js',
   'party-move.js',

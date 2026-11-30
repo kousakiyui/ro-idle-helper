@@ -5,7 +5,7 @@
     const bagRowMap = bagMemo?.val ? new Map(bagMemo.val.rows.map((x) => [x.row, x])) : null;
     for (const img of document.querySelectorAll('li img[src*="/client/item/"], table.xp-table tr img[src*="/client/item/"]')) {
       const row = img.closest('li, table.xp-table tr');
-      if (!row || row.closest('#ro-helper-hud,#roi-helper-mvp-panel,[data-roi-market-browser],[data-roi-refine-helper]')) continue;
+      if (!row || row.closest('#ro-helper-hud,#roi-helper-mvp-panel,[data-roi-market-browser]')) continue;
       const itemId = Number(img.getAttribute('src')?.match(/\/(\d+)\.png/)?.[1]);
       if (!itemId) continue;
 
@@ -62,7 +62,7 @@
     }
 
     for (const box of document.querySelectorAll('.xp-sunken')) {
-      if (box.closest('#ro-helper-hud,#roi-helper-mvp-panel,[data-roi-market-browser],[data-roi-refine-helper]')) continue;
+      if (box.closest('#ro-helper-hud,#roi-helper-mvp-panel,[data-roi-market-browser]')) continue;
       box.querySelector(':scope > [data-ro-detail-ref-badge]')?.remove();
       if (box.querySelector('table, ul, ol, input[type="number"], [data-roi-price-search]')) continue;
       const imgs = box.querySelectorAll('img[src*="/client/item/"]');

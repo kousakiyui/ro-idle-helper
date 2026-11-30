@@ -65,16 +65,6 @@
         const cid = Number(d.characterId);
         if (state.charRosterLoaded && !state.myCharIds.has(cid)) return;
         const ch = d.snapshot.character;
-        let refineActorId = null;
-        if (foreground && refBusy && state.activeCharId !== cid) {
-          // 背包 Fiber 讀不到（逾時或 store 領先一個提交）時，改問遊戲原生 store 目前的角色。
-          const viaBackpack = readFiberForUi(() => refineActor(readBackpackContext(true)));
-          refineActorId = viaBackpack ?? nativeStoreActor(refineNativeStore, null, false);
-          refineDiag('api_detail', refineActorId === cid ? 'treated_as_switch' : 'other_char_ignored',
-            { viaBackpack: viaBackpack != null, confirmed: refineActorId != null, sameActor: refineActorId === cid });
-        }
-        // 背包或原生 store 能確認目前角色時，其他角色的明細回應只更新該角色的餘額。
-        foreground = foreground && (refineActorId == null || refineActorId === cid);
         if (foreground) {
           if (state.activeCharId !== cid) {
             combatHitMeter.reset();
@@ -83,12 +73,8 @@
               state.dmgSum = state.hits = state.maxDmg = state.damageTaken = 0;
               state.damageStartMs = state.accMs + (state.paused ? 0 : Date.now() - state.lastResumed);
             }
-            // 初始化助手角色時，精煉工作階段可能已從原生背包認出同一角色。
-            if (state.activeCharId != null || refineActorId !== cid) {
-              refineIdentityEpoch++;
-              pageNet.events.dispatchEvent(new Event('ui-abort'));
-              refSelected.clear();
-            }
+            refineIdentityEpoch++;
+            pageNet.events.dispatchEvent(new Event('ui-abort'));
           }
           state.activeCharId = cid;
           state.activeCharName = ch.name || d.name;
@@ -113,19 +99,6 @@
   // 頁面（遊戲）發出的 fetch 進行中／已完成數；腳本自己的輪詢走 pollFetch，不計入。
   // events：每個遊戲請求完成時發 'settled'（detail: path/method/status），全隊移動等流程用來取代固定等待。
   const pageNet = { inFlight: 0, settled: 0, events: new EventTarget() };
-  let refineCommandWatch = null;
-  function matchRefineCommand(path, method, body, watch) {
-    if (!watch || method !== 'POST' || path !== `/api/characters/${watch.characterId}/commands`
-        || typeof body !== 'string') return false;
-    try {
-      const { commandId, command } = JSON.parse(body);
-      if (typeof commandId !== 'string' || !commandId || (watch.type === 'equip' ? command?.type !== 'equip' : command?.type !== 'refine' || command.skill !== true) || command.uid !== watch.uid
-          || (watch.commandId && watch.commandId !== commandId)) return false;
-      watch.commandId = commandId;
-      watch.pending++;
-      return true;
-    } catch { return false; }
-  }
 
   try {
     const origFetch = page.fetch;
@@ -136,18 +109,11 @@
         const isDetail = /^\/api\/characters\/\d+$/.test(path);
         const request = isDetail ? ++detailRequest : 0;
         const method = String(args[1]?.method || args[0]?.method || 'GET').toUpperCase();
-        const watch = refineCommandWatch;
-        const watched = matchRefineCommand(path, method, args[1]?.body, watch);
         pageNet.inFlight++;
         let res;
         try { res = await origFetch.apply(this, args); }
         finally {
           pageNet.inFlight--; pageNet.settled++;
-          if (watched) {
-            watch.pending--;
-            watch.status = res?.status ?? 0;
-            watch.settled++;
-          }
           try { pageNet.events.dispatchEvent(new CustomEvent('settled', { detail: { path, method, status: res?.status ?? 0 } })); } catch {}
         }
         if (path === '/api/characters' || isDetail) {

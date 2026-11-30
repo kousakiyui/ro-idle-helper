@@ -27,6 +27,30 @@ const target = 'moc_pryd04';
   assert.equal(histories.B.get('古埃及王'), 900);
   console.log('PASS 即時隊伍紀錄優先於分身歷史快取，其他地圖歷史保留且來源不被改寫');
 }
+// recordMapSnapshot supports entry.mapId even when different from snap.mapId.
+{
+  const body = source.slice(source.indexOf('    function mapKey('), source.indexOf('    function bossTiming('));
+  const saved = [];
+  const live = new Map();
+  const fn = new Function('schedules', 'mvpBossName', 'timestamp', 'savedKills', 'remember', body + '; return recordMapSnapshot;')(
+    { 阿特羅斯: [['圖2', 'ra_fild02', 100, 10], ['圖3', 'ra_fild03', 100, 10]] },
+    n => n.trim(),
+    v => (typeof v === 'number' && v > 0 ? v : null),
+    () => new Map(),
+    (profile, key, at) => saved.push([profile, key, at])
+  );
+  fn('甲', { character: { name: '甲' }, mapId: 'ra_fild02', mvpLastKill: [{ name: '阿特羅斯', at: 123456, mapId: 'ra_fild03' }] }, live);
+  assert.equal(live.get('阿特羅斯@ra_fild03'), 123456);
+  assert.deepEqual(saved, [['甲', '阿特羅斯@ra_fild03', 123456]]);
+  console.log('PASS recordMapSnapshot 支援 entry.mapId 與目前地圖不同時正確分圖紀錄');
+}
+// Unkilled MVP entry (at: null) is valid in rotation & server refresh, while malformed at is rejected.
+{
+  assert.ok(source.includes('!entry.noMvp && entry.at != null && !timestamp(entry.at)'), '應允許未擊殺的 at: null 條目');
+  assert.ok(source.includes('live.set(boss, Math.max(live.get(boss) || 0, at))'), '伺服器快取不得覆蓋更新的即時擊殺時間');
+  assert.ok(source.includes('refreshServerRecords(true)'), '手動重新整理應略過 15 秒節流');
+  console.log('PASS MVP 伺服器紀錄容許未擊殺條目、不倒退即時時間、手動重整可立即更新');
+}
 
 function fixture(options) {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {

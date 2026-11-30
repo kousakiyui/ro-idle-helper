@@ -44,7 +44,10 @@
   }
   const propsScanRetries = new WeakMap();
   const backpackScanRetries = new WeakMap();
-  const detailScanRetries = new WeakMap();
+  let refineIdentityEpoch = 0;
+  const positiveId = (value) => (typeof value === 'number' || (typeof value === 'string' && /^[1-9]\d*$/.test(value))) &&
+    Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
+  const snapshotCharacterId = (s) => positiveId(s?.character?.id ?? s?.characterId ?? s?.character?.characterId);
 
   function readFiberForUi(read) {
     try { return read(); }

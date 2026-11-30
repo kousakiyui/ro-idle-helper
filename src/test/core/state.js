@@ -75,12 +75,6 @@
       mktFavs = new Set(favs);
       renderMkt();
     }, validateFavorites);
-    listen('roi-refine-material-batch-v1', (batch) => {
-      if (refBusy) return;
-      refMaterialBatch = batch;
-      syncRefineSettings(refPanel);
-      syncRefineSettings(document.getElementById('pane-cfg'));
-    }, validateMaterialBatch);
     listen('roi-rare-auto-map-v1', (enabled) => applyRareAutoMap(enabled), validateRareAutoMap);
   }
 

@@ -458,5 +458,3 @@
     // 怪物自動同步也會更新同一份草稿，等原生提交這次變動後再補道具。
     if (monsterSyncPanels.get(monAnchor)?.(monHost) !== 'updated') lootSyncPanels.get(lootAnchor)?.(itemGroup);
   }
-
-  const refSelected = new Set();

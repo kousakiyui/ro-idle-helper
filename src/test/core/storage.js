@@ -2,11 +2,6 @@
 (() => {
   'use strict';
   const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
-  const validMaterialBatch = (value) => Number.isSafeInteger(value) && value >= 1 && value <= 1000;
-  function validateMaterialBatch(value) {
-    if (!validMaterialBatch(value)) throw Error('每次領料數量須為 1～1000 的整數');
-    return value;
-  }
   function isPlainRecord(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value) &&
       (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
@@ -193,9 +188,6 @@
     }
     for (const value of [data.favs, settings['roi-favorites-v1']]) add('roi-favorites-v1', value, validateFavorites);
     for (const value of [data.priceOptions, settings['warehouse-auto-protect-v1']]) add('warehouse-auto-protect-v1', value, validatePriceOptions);
-    for (const batch of [data.refineMaterialBatch, settings['roi-refine-material-batch-v1']]) {
-      add('roi-refine-material-batch-v1', batch, validateMaterialBatch);
-    }
     return [...new Map(writes)];
   }
   function commitBackupWrites(writes) {

@@ -486,7 +486,6 @@
     if (/^(?:換角色|切換角色|登出|登入)$/.test(caption)) {
       refineIdentityEpoch++;
       pageNet.events.dispatchEvent(new Event('ui-abort'));
-      refSelected.clear();
     }
     const f = e.target.closest('fieldset');
     if (!f) return;

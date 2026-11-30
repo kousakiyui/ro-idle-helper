@@ -857,9 +857,9 @@
     let latestData;
     let serverRecords = null, serverReadBusy = false, serverReadAt = -Infinity;
     let serverReadError = '';
-    async function refreshServerRecords() {
+    async function refreshServerRecords(force = false) {
       const actor = Number(state.activeCharId), epoch = refineIdentityEpoch;
-      if (!(actor > 0) || document.hidden || serverReadBusy || performance.now() - serverReadAt < 15000) return;
+      if (!(actor > 0) || document.hidden || serverReadBusy || (!force && performance.now() - serverReadAt < 15000)) return;
       serverReadBusy = true;
       serverReadAt = performance.now();
       try {
@@ -868,7 +868,7 @@
         const snapshot = result?.snapshot;
         if (Number(result?.characterId) !== actor || !snapshot?.character?.name || !snapshot.mapId ||
             !Array.isArray(snapshot.mvpLastKill) || snapshot.mvpLastKill.some(entry =>
-              !entry || typeof entry.name !== 'string' || (!entry.noMvp && !timestamp(entry.at)))) {
+              !entry || typeof entry.name !== 'string' || (!entry.noMvp && entry.at != null && !timestamp(entry.at)))) {
           throw Error('伺服器討伐紀錄尚未完整');
         }
         serverRecords = { actor, epoch, snapshot };
@@ -888,6 +888,7 @@
       const api = profile && foregroundMvpSnapshot?.character.name?.trim() === profile ? foregroundMvpSnapshot : null;
       if (profile && profile !== lastProfile) {
         lastProfile = profile;
+        serverReadError = '';
         try { sessionStorage.setItem(profileKey, profile); } catch { log("mvp", "無法取得或同步本機 MVP 設定"); }
       }
       const live = new Map();
@@ -930,17 +931,20 @@
         serverRecords.epoch === refineIdentityEpoch && serverRecords.snapshot.character.name.trim() === profile
         ? serverRecords.snapshot : null;
       if (authoritative) {
-        // Fresh authenticated data wins over another character's saved history and old Fiber props.
+        // Fresh authenticated data wins over another character's saved history and old Fiber props,
+        // without regressing a newer live kill received from foreground API/Fiber during the 15s refresh window.
         for (const entry of authoritative.mvpLastKill) {
           if (entry.noMvp) continue;
           const boss = mvpBossName(entry.name), at = timestamp(entry.at);
-          live.set(boss, at);
+          if (!boss || !at) continue;
+          live.set(boss, Math.max(live.get(boss) || 0, at));
           remember(profile, boss, at);
           const id = entry.mapId ?? authoritative.mapId;
           if (schedules[boss]?.some(map => map[1] === id) &&
               (entry.mapId || !ambiguousMapTime(profile, boss, id, at))) {
-            live.set(mapKey(boss, id), at);
-            remember(profile, mapKey(boss, id), at);
+            const key = mapKey(boss, id);
+            live.set(key, Math.max(live.get(key) || 0, at));
+            remember(profile, key, at);
           }
         }
       }
@@ -965,11 +969,12 @@
     function recordMapSnapshot(profile, snap, live) {
       if (!profile || snap?.character?.name?.trim() !== profile || !Array.isArray(snap.mvpLastKill)) return;
       for (const entry of snap.mvpLastKill) {
-        if (entry?.noMvp || typeof entry?.name !== 'string' || (entry.mapId && entry.mapId !== snap.mapId)) continue;
+        if (entry?.noMvp || typeof entry?.name !== 'string') continue;
         const boss = mvpBossName(entry.name), at = timestamp(entry.at);
-        if (!at || !schedules[boss]?.some(map => map[1] === snap.mapId)) continue;
-        if (!entry.mapId && ambiguousMapTime(profile, boss, snap.mapId, at)) continue;
-        const key = mapKey(boss, snap.mapId);
+        const id = entry.mapId || snap.mapId;
+        if (!at || !id || !schedules[boss]?.some(map => map[1] === id)) continue;
+        if (!entry.mapId && ambiguousMapTime(profile, boss, id, at)) continue;
+        const key = mapKey(boss, id);
         live.set(key, Math.max(at, live.get(key) || 0));
         remember(profile, key, at);
       }
@@ -1110,10 +1115,21 @@
       const allNames = [...new Set([...[...kills.keys()].filter(key => !key.includes('@')), ...Object.keys(schedules)])];
       const items = allNames.map(name => {
         const maps = Object.hasOwn(schedules, name) ? schedules[name] : [];
-        const times = maps.map(map => mapTime(kills, name, map[1])).filter(Number.isFinite);
-        const at = times.length ? Math.max(...times) : maps.length > 1 ? undefined : kills.get(name);
+        let at, sourceKey = name;
+        if (maps.length) {
+          for (const map of maps) {
+            const t = mapTime(kills, name, map[1]);
+            if (Number.isFinite(t) && (!Number.isFinite(at) || t > at)) {
+              at = t;
+              sourceKey = kills.has(mapKey(name, map[1])) ? mapKey(name, map[1]) : name;
+            }
+          }
+          if (!Number.isFinite(at) && maps.length === 1) at = kills.get(name);
+        } else {
+          at = kills.get(name);
+        }
         const evalInfo = bossTiming(name, maps, kills, now);
-        return { name, at, maps, ...evalInfo };
+        return { name, at, sourceKey, maps, ...evalInfo };
       });
 
       const counts = {
@@ -1169,7 +1185,7 @@
         );
         const grid = node('div', null, 'cards-grid');
 
-        for (const { name, at, maps, state, badgeText } of g.list) {
+        for (const { name, at, sourceKey, maps, state, badgeText } of g.list) {
           const known = Number.isFinite(at);
           const missing = !kills.has(name) && hasList;
           const card = document.createElement('article');
@@ -1196,10 +1212,11 @@
 
           const killMeta = node('div', null, 'kill-meta');
           if (known) {
-            const isLive = live.get(name) === at;
+            const isLive = live.get(sourceKey) === at || live.get(name) === at;
+            const sourceName = sources.get(sourceKey) ?? sources.get(name);
             killMeta.append(
               node('span', (isLive ? '最後擊殺 ' : '上次紀錄 ') + format.format(at)),
-              node('span', sources.has(name) ? '快取 · ' + sources.get(name) : isLive ? '即時' : '快取', 'source-tag')
+              node('span', sourceName ? '快取 · ' + sourceName : isLive ? '即時' : '快取', 'source-tag')
             );
           } else {
             killMeta.append(node('span', missing ? '目前清單無擊殺紀錄' : '尚未讀取到擊殺時間'));
@@ -1209,7 +1226,7 @@
           card.append(head);
 
           if (!maps?.length) {
-            card.append(node('small', '官方地圖表未列出沒地圖與重生間隔。'));
+            card.append(node('small', '官方地圖表未列出出沒地圖與重生間隔。'));
             grid.append(card);
             continue;
           }
@@ -1342,7 +1359,7 @@
       e.stopPropagation();
       toggleRadar();
     };
-    refresh.onclick = () => { void refreshServerRecords(); render(); };
+    refresh.onclick = () => { void refreshServerRecords(true); render(); };
 
     document.addEventListener('pointerdown', (e) => {
       if (!isRadarOpen()) return;
@@ -1400,7 +1417,7 @@
           profile = name;
           const live = new Map();
           if (!snap.mapId || !Array.isArray(snap.mvpLastKill) || snap.mvpLastKill.some(entry =>
-            !entry || typeof entry.name !== 'string' || (!entry.noMvp && !timestamp(entry.at)))) {
+            !entry || typeof entry.name !== 'string' || (!entry.noMvp && entry.at != null && !timestamp(entry.at)))) {
             status.textContent = '等待完整地點與戰況紀錄';
           } else {
             recordMapSnapshot(profile, snap, live);

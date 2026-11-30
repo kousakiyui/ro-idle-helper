@@ -5,7 +5,7 @@ const { JSDOM } = require('jsdom');
 const source = fs.readFileSync(process.argv[2], 'utf8');
 const read = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
 const production = read('  const itemIds = ', '  let lootPack;')
-  + read('  function getMapLoot(', '  const refSelected =');
+  + read('  function getMapLoot(', '  let bagMemo = null;');
 const dom = new JSDOM('<div role="tablist" aria-label="OpenKore 設定檔"></div><div role="group" aria-label="道具設定的複製與匯出匯入"></div>');
 const { document } = dom.window;
 const pack = {

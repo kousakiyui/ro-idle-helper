@@ -1,29 +1,3 @@
-  const refineCategories = {
-    all: '全部', weapon: '武器', armor: '鎧甲', shield: '盾牌',
-    head: '頭飾', garment: '披肩', shoes: '鞋子'
-  };
-  let refCategory = 'all';
-  let refinePack;
-
-  function refineCategory(item) {
-    const slots = item?.slots ?? [];
-    return ['weapon', 'armor', 'shield', 'head', 'garment', 'shoes'].find((category) =>
-      category === 'head' ? slots.some((slot) => slot.startsWith('head')) : slots.includes(category));
-  }
-
-  function canRefine(stack) {
-    if (!stack || stack.locked || stack.broken || stack.unidentified) return false;
-    const item = refinePack?.items.get(stack.itemId);
-    if (item?.category !== 'equipment' || !item.refineable) return false;
-    const category = refineCategory(item);
-    const level = Math.min(4, Math.max(1, item.weaponLevel ?? 1));
-    const steps = category === 'weapon' ? refinePack.refine?.weapon?.[level] : refinePack.refine?.armor;
-    const plus = stack.refine ?? 0;
-    return Boolean(category && plus < 10 && steps?.[plus]);
-  }
-  let refPanel = null, refOpen = false, refBusy = false, refStop = false, refStopReason = null, refTargetPlus = 6, refMode = 'round_robin', refSkipConfirm = true, refAutoWh = true;
-  let refMaterialBatch = readValidatedSetting('roi-refine-material-batch-v1', validateMaterialBatch, 20);
-
   let bagMemo = null;
   const bagFastMiss = new WeakMap();
 
