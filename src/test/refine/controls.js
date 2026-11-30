@@ -9,9 +9,9 @@
       panel.dataset.roiSupply='';
       panel.dataset.actor=String(state.activeCharId);
       panel.className='xp-sunken';
-      panel.innerHTML='<summary>背景領料精煉</summary><div><label>倉庫裝備 <select data-item></select></label> <button type="button" data-load>讀取倉庫</button> <label>起始 +<input data-min type="number" min="0" max="9" value="0" size="2"></label> ～ <input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9"> <label>目標 +<input data-target type="number" min="1" max="10" value="6"></label> <label><input type="checkbox" data-rich>安全值以上用濃縮礦</label> <span data-filters><label><input type="checkbox" data-worn>包含已穿戴</label> <label><input type="checkbox" data-bound>包含綁定</label> <label><input type="checkbox" data-cards>包含插卡</label> <label><input type="checkbox" data-forged>包含鍛造</label></span> <button type="button" data-start>領料並精煉</button></div><div data-smith hidden><b>神工匠武器精練</b> <select aria-label="技能模式" data-mode><option value="single">單件 +1</option><option value="round">所選輪流 +1</option><option value="target">所選衝到目標值</option></select> <label>目標 +<input type="number" data-sgoal min="1" max="10" value="7"></label> <label><input type="checkbox" data-restock checked>背景補料</label> <label><input type="checkbox" data-continue checked>失敗繼續下一件</label> <div data-list></div><button type="button" data-forge>開始技能精練</button></div><button type="button" data-stop>停止</button> <span role="status"></span>';
+      panel.style.cssText='padding:6px 8px;margin-bottom:6px;';
+      panel.innerHTML='<summary style="cursor:pointer;font-weight:bold;"></summary><div data-row-pick style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;"><label style="display:inline-flex;align-items:center;gap:4px;">裝備 <select data-item></select></label><button type="button" data-load>讀取倉庫</button><span data-preview style="font-size:11.5px;color:var(--roi-muted);"></span></div><div data-row-run style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:5px;"><label>起始 +<input data-min type="number" min="0" max="9" value="0" size="2"></label> ～ <input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9"><label>目標 +<input data-target type="number" min="1" max="10" value="6"></label><label><input type="checkbox" data-rich>安全值以上用濃縮礦</label><button type="button" data-start>領料並精煉</button><button type="button" data-stop>停止</button></div><div data-filters style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px;font-size:12px;"><span style="color:var(--roi-muted);">納入條件：</span><label><input type="checkbox" data-worn>包含已穿戴</label><label><input type="checkbox" data-bound>包含綁定</label><label><input type="checkbox" data-cards>包含插卡</label><label><input type="checkbox" data-forged>包含鍛造</label></div><div data-smith hidden style="margin-top:6px;"><b>神工匠武器精練</b> <select aria-label="技能模式" data-mode><option value="single">單件 +1</option><option value="round">所選輪流 +1</option><option value="target">所選衝到目標值</option></select> <label>目標 +<input type="number" data-sgoal min="1" max="10" value="7"></label> <label><input type="checkbox" data-restock checked>背景補料</label> <label><input type="checkbox" data-continue checked>失敗繼續下一件</label> <div data-list></div><button type="button" data-forge>開始技能精練</button></div><div role="status" style="margin-top:5px;font-size:12px;color:var(--roi-info);"></div>';
       const summary = panel.querySelector('summary');
-      summary.replaceChildren();
       const star = document.createElement('span');
       star.textContent = '★';
       star.style.color = '#facc15';
@@ -29,11 +29,12 @@
       search.type = 'search';
       search.placeholder = '搜尋裝備名稱或 ID';
       search.setAttribute('aria-label', '搜尋精煉裝備');
+      search.style.width = '11em';
       const icon = document.createElement('img');
       icon.width = icon.height = 24;
       icon.alt = '';
       icon.hidden = true;
-      get('item').parentElement.firstChild.textContent = '裝備 ';
+      icon.style.verticalAlign = 'middle';
       get('item').parentElement.before(source, search, icon);
       let loadedItems = [], loadedWorn = null, availableIds = [], loadSeq = 0, activeSource = source.value;
       const readFilters = () => ({
@@ -42,6 +43,16 @@
         includeCards: Boolean(get('cards')?.checked),
         includeForged: Boolean(get('forged')?.checked),
       });
+      const updatePreview = () => {
+        const preview = get('preview');
+        const id = Number(get('item').value);
+        if (!id || !loadedItems.length) { preview.textContent = ''; return; }
+        const min = +get('min').value, max = +get('max').value, target = +get('target').value;
+        const filters = readFilters();
+        const matched = loadedItems.filter(x => x.itemId === id && refineFilterMatch(x, filters, loadedWorn) &&
+          (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target);
+        preview.textContent = matched.length ? `符合 ${matched.length} 件` : '目前範圍無符合裝備';
+      };
       const renderChoices = () => {
         const previous = get('item').value;
         const query = search.value.trim().toLocaleLowerCase();
@@ -60,6 +71,7 @@
         if (announce) status('可選 ' + availableIds.length + ' 種裝備');
       };
       search.oninput = renderChoices;
+      for (const k of ['min', 'max', 'target']) get(k).oninput = updatePreview;
       for (const k of ['worn', 'bound', 'cards', 'forged']) {
         get(k).onchange = () => { if (!supplySession && loadedItems.length) applyFilterChoices(true); };
       }
@@ -68,6 +80,7 @@
         icon.hidden = !id;
         if (id) icon.src = '/client/item/' + id + '.png';
         else icon.removeAttribute('src');
+        updatePreview();
       };
       const loadChoices = invoke(async()=>{
         if (supplySession) throw Error('精煉進行中，請先停止');
@@ -83,6 +96,9 @@
         loadedWorn = selectedSource === 'backpack' ? refineWornSet(bag?.s) : null;
         applyFilterChoices(true);
       });
+      panel.addEventListener('toggle', () => {
+        if (panel.open && !loadedItems.length && !supplySession) void loadChoices();
+      });
       get('load').onclick = loadChoices;
       source.onchange = () => {
         if (supplySession) {
@@ -94,7 +110,7 @@
         loadedItems = [];
         availableIds = [];
         renderChoices();
-        get('load').textContent = source.value === 'warehouse' ? '讀取倉庫' : '讀取身上裝備';
+        get('load').textContent = source.value === 'warehouse' ? '讀取倉庫' : '重新讀取';
         get('start').textContent = source.value === 'warehouse' ? '領料並精煉' : '身上裝備精煉';
         void loadChoices();
       };
