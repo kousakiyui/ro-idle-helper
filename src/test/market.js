@@ -11,7 +11,7 @@
 
   const tooltip = document.createElement('div');
   tooltip.id = 'roi-item-hover-tooltip';
-  tooltip.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;display:none;width:320px;box-sizing:border-box;max-width:calc(100vw - 12px);max-height:calc(100vh - 12px);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;background:var(--roi-surface);color:var(--roi-text);border:1.5px solid #38bdf8;border-radius:10px;padding:11px 13px;box-shadow:0 12px 28px var(--roi-shadow);font-size:12px;line-height:1.45;contain:layout style;will-change:transform;';
+  tooltip.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;display:none;width:320px;box-sizing:border-box;max-width:calc(100vw - 12px);max-height:calc(100vh - 12px);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;background:var(--roi-surface);color:var(--roi-text);border:1px solid var(--roi-frame);border-radius:var(--roi-radius);padding:11px 13px;box-shadow:0 12px 28px var(--roi-shadow);font-size:12px;line-height:1.45;contain:layout style;will-change:transform;';
   document.body.appendChild(tooltip);
   let hoverPoint = null;
   let tooltipVisible = false;
@@ -274,11 +274,11 @@
   mktPanel.innerHTML = `
     <legend class="legend" id="roi-mkt-leg">🏪 攤位分類檢視 </legend>
     <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;">
-      <button type="button" id="roi-mkt-auto" class="xp-btn small" style="background:linear-gradient(135deg,#16763a,#136039);color:#fff;font-weight:bold;border:none;">▶️ 啟動 15s 自動整理</button>
+      <button type="button" id="roi-mkt-auto" class="roi-btn roi-btn-ok">▶️ 啟動 15s 自動整理</button>
       <input type="text" id="roi-mkt-q" class="xp-input" placeholder="篩選商品/插卡 (或跨城補查字)..." style="min-width:175px;">
       <select id="roi-mkt-sort" class="xp-input"><option value="asc">價低➔高</option><option value="desc">價高➔低</option><option value="name">名稱</option></select>
       <label><input type="checkbox" id="roi-mkt-min" checked> 同規格最低</label>
-      <button type="button" id="roi-mkt-cross" class="xp-btn small" style="background:linear-gradient(135deg,#0369a1,#075581);color:#fff;font-weight:bold;border:none;">🛰️ 立即跨城補查</button>
+      <button type="button" id="roi-mkt-cross" class="roi-btn roi-btn-primary">🛰️ 立即跨城補查</button>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:6px;">
       <div id="roi-mkt-tabs" style="display:flex;flex-wrap:wrap;gap:4px;"></div>
@@ -436,7 +436,7 @@
     ++mktAutoGeneration;
     mktAuto15s = true;
     mktAutoBtn.textContent = '⏹ 停止 15s 自動整理';
-    mktAutoBtn.style.background = '#dc2626';
+    mktAutoBtn.className = 'roi-btn roi-btn-danger';
     clearInterval(mktAutoTimer);
     void mktAutoTick();
     mktAutoTimer = setInterval(() => { void mktAutoTick(); }, TIMING.marketRefresh);
@@ -454,7 +454,7 @@
     crossBusy = false;
     ++crossRequest;
     mktAutoBtn.textContent = '▶️ 啟動 15s 自動整理';
-    mktAutoBtn.style.background = 'linear-gradient(135deg,#16763a,#136039)';
+    mktAutoBtn.className = 'roi-btn roi-btn-ok';
     if (reason && mktPanel.querySelector('#roi-mkt-status')) mktPanel.querySelector('#roi-mkt-status').textContent = `🔴 ${reason}`;
   }
   mktAutoBtn.onclick = () => (mktAuto15s ? stopMktAuto('已手動停止 15s 自動整理') : startMktAuto());
@@ -542,7 +542,7 @@
     pool.forEach((r) => { counts[r.cat] = (counts[r.cat] || 0) + 1; if (r.cat === mktFilter) subCounts[r.sub] = (subCounts[r.sub] || 0) + 1; });
     [...mktTabsBox.children].forEach((b) => {
       const cid = b.dataset.cid; b.textContent = `${CAT_TABS[cid]} (${counts[cid] || 0})`;
-      b.style.outline = mktFilter === cid ? '2px solid #38bdf8' : '';
+      b.style.outline = mktFilter === cid ? '2px solid var(--roi-info)' : '';
     });
     const opts = CAT_SUBS[mktFilter];
     const isDetail = Boolean(opts);

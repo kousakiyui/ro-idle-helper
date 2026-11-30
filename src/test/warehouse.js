@@ -267,7 +267,7 @@
       <div style="font-size:12px;color:var(--roi-text);margin-bottom:10px;"><span data-sale-caption></span>｜核對無誤後按「確認出售」，遊戲仍會顯示原生販售確認。</div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="xp-btn small" id="wh-rev-cancel">取消</button>
-        <button type="button" class="xp-btn small" id="wh-rev-ok" style="background:linear-gradient(135deg,#16763a,#136039);color:#fff;font-weight:bold;border:none;">確認出售</button>
+        <button type="button" class="roi-btn roi-btn-ok" id="wh-rev-ok">確認出售</button>
       </div>
     `;
     const itemsBox = dlg.children[1];
@@ -304,11 +304,10 @@
       if (!bar) {
         bar = document.createElement('div');
         bar.dataset.roWhBar = '';
-        bar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0 6px;padding:6px 10px;background:var(--roi-panel);border-left:3px solid #f59e0b;border-radius:6px;font-size:11.5px;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
-        const mkBtn = (txt, fn, bg = '') => {
+        bar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0 6px;padding:6px 10px;background:var(--roi-panel);border:1px solid var(--roi-edge-soft);border-left:3px solid var(--roi-warning);border-radius:var(--roi-radius-sm);font-size:11.5px;box-shadow:0 2px 8px var(--roi-shadow);';
+        const mkBtn = (txt, fn, variant = '') => {
           const b = document.createElement('button');
-          b.type = 'button'; b.className = 'xp-btn small'; b.textContent = txt;
-          if (bg) b.style.cssText = `background:${bg};color:#fff;font-weight:bold;border:none;`;
+          b.type = 'button'; b.className = variant ? `roi-btn ${variant}` : 'roi-btn'; b.textContent = txt;
           b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); fn(); };
           return b;
         };
@@ -344,7 +343,7 @@
               if (li.dataset.roiWhLocked !== undefined) { if (cb.checked) { cb.click(); cnt--; } continue; }
               if (!cb.checked && cnt < 100) { cb.click(); if (++cnt % 15 === 0) await sleep(10); }
             }
-          }, 'linear-gradient(135deg,#a34f05,#854009)'),
+          }, 'roi-btn-warn'),
           mkBtn('🔒 本頁全鎖', () => bulkWhLock(f, true)),
           mkBtn('🔓 本頁全解', () => bulkWhLock(f, false)),
           pinsLabel, reviewLabel,
@@ -888,8 +887,8 @@
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="xp-btn small" data-box-close>關閉</button>
-        <button type="button" class="xp-btn small" data-box-stop style="background:#dc2626;color:#fff;border:none;display:none;">⏹ 停止</button>
-        <button type="button" class="xp-btn small" data-box-start style="background:linear-gradient(135deg,#a34f05,#854009);color:#fff;font-weight:bold;border:none;">🚀 開始開箱</button>
+        <button type="button" class="roi-btn roi-btn-danger" data-box-stop style="display:none;">⏹ 停止</button>
+        <button type="button" class="roi-btn roi-btn-primary" data-box-start>🚀 開始開箱</button>
       </div>
     `;
     document.body.appendChild(dlg);
@@ -1043,11 +1042,11 @@
         if (!btn) {
           btn = document.createElement('button');
           btn.type = 'button';
-          btn.className = 'xp-btn small';
+          btn.className = 'roi-btn roi-btn-warn';
           btn.dataset.roiWhOpenBox = String(itemId);
           btn.textContent = '📦 開箱';
           btn.title = '直接在倉庫領出、開箱並自動存回倉庫';
-          btn.style.cssText = 'margin-left:4px;padding:1px 6px;font-size:11px;background:linear-gradient(135deg,#a34f05,#854009);color:#fff;border:none;border-radius:4px;cursor:pointer;';
+          btn.style.cssText = 'margin-left:4px;padding:1px 6px;font-size:11px;';
           btn.onclick = (event) => {
             event.preventDefault();
             event.stopPropagation();

@@ -146,7 +146,7 @@
       if (!panel?.isConnected || !root.contains(panel)) {
         panel = document.createElement('div');
         panel.dataset.roRareHelper = '';
-        panel.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0;padding:6px 10px;background:var(--roi-panel);border-left:3px solid #38bdf8;border-radius:6px;font-size:11.5px;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
+        panel.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0;padding:6px 10px;background:var(--roi-panel);border:1px solid var(--roi-edge-soft);border-left:3px solid var(--roi-info);border-radius:var(--roi-radius-sm);font-size:11.5px;box-shadow:0 2px 8px var(--roi-shadow);';
         const statusSpan = document.createElement('span');
         statusSpan.dataset.roRareStatus = ''; statusSpan.style.color = 'var(--roi-success)';
         statusSpan.textContent = rareAutoMap ? '稀有掉落自動同步已開啟' : '稀有掉落自動同步已關閉';

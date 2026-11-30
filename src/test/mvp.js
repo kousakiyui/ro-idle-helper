@@ -90,9 +90,9 @@
       }
       #roi-helper-mvp-open:hover,
       #roi-helper-mvp-open[aria-expanded="true"] {
-        border-bottom-color: var(--roi-warning);
-        color: var(--roi-warning);
-        background: var(--roi-panel);
+        border-bottom-color: var(--roi-info);
+        color: var(--roi-title-text);
+        background: var(--roi-surface);
       }
       #roi-helper-mvp-open .badge {
         display: inline-flex;
@@ -102,8 +102,9 @@
         height: 16px;
         padding: 0 4px;
         border-radius: 999px;
-        background: #f59e0b;
-        color: #16120a;
+        background: var(--roi-warn-soft);
+        color: var(--roi-warning);
+        border: 1px solid color-mix(in srgb, var(--roi-warning) 45%, transparent);
         font-size: 10.5px;
         font-weight: 800;
         font-variant-numeric: tabular-nums;
@@ -122,12 +123,12 @@
         max-height: 84dvh;
         padding: 0;
         background: var(--roi-surface);
-        backdrop-filter: blur(12px);
+        backdrop-filter: blur(10px);
         color: var(--roi-text);
-        border: 1.5px solid var(--roi-frame);
-        border-radius: 12px;
-        box-shadow: 0 20px 64px var(--roi-shadow);
-        font: 13.5px/1.45 system-ui, -apple-system, "Microsoft JhengHei", sans-serif;
+        border: 1px solid var(--roi-frame);
+        border-radius: var(--roi-radius);
+        box-shadow: 0 18px 48px var(--roi-shadow);
+        font: 13px/1.45 system-ui, -apple-system, "Microsoft JhengHei", sans-serif;
         overflow: hidden;
       }
       #roi-helper-mvp-panel:not([open]) { display: none; }
@@ -135,22 +136,23 @@
 
       #roi-helper-mvp-panel button {
         border: 1px solid var(--roi-edge);
-        background: var(--roi-panel);
+        background: var(--roi-btn-bg);
         color: var(--roi-text);
-        border-radius: 7px;
-        padding: 6px 12px;
+        border-radius: var(--roi-radius-sm);
+        padding: 5px 11px;
         font: inherit;
+        font-weight: 600;
         cursor: pointer;
         transition: background .15s ease, border-color .15s ease, color .15s ease;
       }
       #roi-helper-mvp-panel button:hover {
-        background: var(--roi-selected);
-        border-color: #6b84a3;
+        background: var(--roi-hover);
+        border-color: var(--roi-frame);
       }
       #roi-helper-mvp-panel button:focus-visible,
       #roi-helper-mvp-open:focus-visible,
       #roi-helper-mvp-panel input:focus-visible {
-        outline: 2px solid #ffcf80;
+        outline: 2px solid var(--roi-info);
         outline-offset: 2px;
       }
 
@@ -161,7 +163,6 @@
         gap: 12px;
         padding: 11px 16px;
         background: var(--roi-title);
-        border-top: 2px solid #fbbf24;
         border-bottom: 1px solid var(--roi-edge);
       }
       #roi-helper-mvp-panel .title-wrap {
@@ -177,10 +178,10 @@
       }
       #roi-helper-mvp-panel h2 {
         margin: 0;
-        color: var(--roi-info);
-        font-size: 16.5px;
+        color: var(--roi-title-text);
+        font-size: 15.5px;
         font-weight: 750;
-        letter-spacing: .02em;
+        letter-spacing: .01em;
       }
       #roi-helper-mvp-panel .header-actions {
         display: flex;
@@ -189,13 +190,12 @@
         flex-shrink: 0;
       }
       #roi-helper-mvp-panel .btn-ghost {
-        background: transparent;
-        border-color: #3d4f66;
-        color: var(--roi-muted);
+        background: color-mix(in srgb, var(--roi-title-text) 10%, transparent);
+        border-color: color-mix(in srgb, var(--roi-title-text) 24%, transparent);
+        color: var(--roi-title-text);
       }
       #roi-helper-mvp-panel .btn-ghost:hover {
-        background: var(--roi-panel);
-        color: var(--roi-text);
+        background: color-mix(in srgb, var(--roi-title-text) 20%, transparent);
       }
 
       #roi-helper-mvp-panel .toolbar {
@@ -206,7 +206,19 @@
         gap: 10px;
         padding: 9px 16px;
         background: var(--roi-panel);
-        border-bottom: 1px solid var(--roi-edge);
+        border-bottom: 1px solid var(--roi-edge-soft);
+        font-size: 12.5px;
+      }
+      #roi-helper-mvp-panel .toolbar label {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        color: var(--roi-text);
+        cursor: pointer;
+      }
+      #roi-helper-mvp-panel .toolbar input[type="checkbox"],
+      #roi-helper-mvp-panel .mvp-rotation input[type="checkbox"] {
+        accent-color: var(--roi-info);
       }
       #roi-helper-mvp-panel .filters {
         display: flex;
@@ -219,33 +231,33 @@
         gap: 6px;
         padding: 4px 10px;
         border-radius: 999px;
-        border: 1px solid var(--roi-edge);
-        background: var(--roi-panel);
+        border: 1px solid var(--roi-edge-soft);
+        background: var(--roi-surface);
         color: var(--roi-muted);
-        font-size: 12.5px;
-        font-weight: 500;
+        font-size: 12px;
+        font-weight: 600;
       }
       #roi-helper-mvp-panel .filter-chip:hover {
-        border-color: #5a7291;
+        border-color: var(--roi-frame);
         color: var(--roi-text);
       }
       #roi-helper-mvp-panel .filter-chip[aria-pressed="true"] {
         background: var(--roi-selected);
-        border-color: #82a6d1;
-        color: var(--roi-text);
-        font-weight: 650;
+        border-color: var(--roi-frame);
+        color: var(--roi-title-text);
+        font-weight: 700;
       }
       #roi-helper-mvp-panel .filter-chip .count {
         padding: 0 5px;
         border-radius: 999px;
-        background: var(--roi-surface);
+        background: var(--roi-panel);
         color: var(--roi-muted);
         font-size: 11px;
         font-variant-numeric: tabular-nums;
       }
       #roi-helper-mvp-panel .filter-chip[aria-pressed="true"] .count {
-        background: var(--roi-panel);
-        color: var(--roi-warning);
+        background: var(--roi-surface);
+        color: var(--roi-info);
       }
 
       #roi-helper-mvp-panel .search-wrap {
@@ -258,11 +270,11 @@
         box-sizing: border-box;
         padding: 5px 28px 5px 10px;
         border: 1px solid var(--roi-edge);
-        border-radius: 7px;
-        background: var(--roi-surface);
+        border-radius: var(--roi-radius-sm);
+        background: var(--roi-inset);
         color: var(--roi-text);
         font: inherit;
-        font-size: 13px;
+        font-size: 12.5px;
       }
       #roi-helper-mvp-panel .search-input::placeholder { color: var(--roi-muted); }
       #roi-helper-mvp-panel .search-clear {
@@ -282,6 +294,49 @@
         color: var(--roi-text);
       }
 
+      #roi-helper-mvp-panel .mvp-rotation {
+        padding: 7px 16px;
+        background: var(--roi-inset);
+        border-bottom: 1px solid var(--roi-edge-soft);
+        font-size: 12.5px;
+      }
+      #roi-helper-mvp-panel .mvp-rotation > summary {
+        cursor: pointer;
+        font-weight: 700;
+        color: var(--roi-title-text);
+        user-select: none;
+      }
+      #roi-helper-mvp-panel .mvp-rotation-list {
+        max-height: 24vh;
+        overflow: auto;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 4px 10px;
+        margin: 8px 0;
+        padding: 8px;
+        background: var(--roi-surface);
+        border: 1px solid var(--roi-edge-soft);
+        border-radius: var(--roi-radius-sm);
+        scrollbar-width: thin;
+      }
+      #roi-helper-mvp-panel .mvp-rotation-list label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px 4px;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      #roi-helper-mvp-panel .mvp-rotation-list label:hover {
+        background: var(--roi-hover);
+      }
+      #roi-helper-mvp-panel .mvp-rotation-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
       #roi-helper-mvp-panel small { color: var(--roi-muted); font-size: 12px; }
 
       #roi-helper-mvp-panel main {
@@ -290,38 +345,39 @@
         overscroll-behavior: contain;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 14px;
+        scrollbar-width: thin;
       }
       #roi-helper-mvp-panel .notice-bar {
         margin: 0;
         padding: 8px 12px;
         border-radius: 8px;
         background: var(--roi-panel);
-        border: 1px solid var(--roi-edge);
+        border: 1px solid var(--roi-edge-soft);
         color: var(--roi-text);
-        font-size: 12.5px;
+        font-size: 12px;
       }
       #roi-helper-mvp-panel .notice-bar.warn {
-        background: var(--roi-inset);
-        border-color: #7c5330;
+        background: var(--roi-warn-soft);
+        border-color: color-mix(in srgb, var(--roi-warning) 45%, var(--roi-edge));
         color: var(--roi-warning);
       }
 
       #roi-helper-mvp-panel .group-section {
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 9px;
       }
       #roi-helper-mvp-panel .group-header {
         display: flex;
         align-items: center;
         gap: 8px;
-        padding-bottom: 4px;
-        border-bottom: 1px solid var(--roi-edge);
+        padding-bottom: 5px;
+        border-bottom: 1px solid var(--roi-edge-soft);
         color: var(--roi-text);
-        font-size: 13px;
+        font-size: 12.5px;
         font-weight: 700;
-        letter-spacing: .03em;
+        letter-spacing: .02em;
       }
       #roi-helper-mvp-panel .group-dot {
         width: 8px;
@@ -329,19 +385,19 @@
         border-radius: 50%;
         flex-shrink: 0;
       }
-      #roi-helper-mvp-panel .group-dot.window { background: #f59e0b; box-shadow: 0 0 8px #f59e0b99; }
-      #roi-helper-mvp-panel .group-dot.upcoming { background: #60a5fa; }
-      #roi-helper-mvp-panel .group-dot.passed { background: #34d399; }
-      #roi-helper-mvp-panel .group-dot.unknown { background: #64748b; }
+      #roi-helper-mvp-panel .group-dot.window { background: var(--roi-warning); box-shadow: 0 0 6px color-mix(in srgb, var(--roi-warning) 55%, transparent); }
+      #roi-helper-mvp-panel .group-dot.upcoming { background: var(--roi-info); }
+      #roi-helper-mvp-panel .group-dot.passed { background: var(--roi-success); }
+      #roi-helper-mvp-panel .group-dot.unknown { background: var(--roi-muted); }
       #roi-helper-mvp-panel .group-count {
         color: var(--roi-muted);
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 500;
       }
 
       #roi-helper-mvp-panel .cards-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
         gap: 10px;
         align-items: stretch;
       }
@@ -351,30 +407,29 @@
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        gap: 10px;
-        padding: 11px 12px 11px 14px;
+        gap: 9px;
+        padding: 11px 12px 11px 13px;
         background: var(--roi-panel);
-        border: 1px solid rgba(71, 85, 105, 0.65);
-        border-left-width: 4px;
-        border-radius: 10px;
-        transition: border-color .15s ease, transform .15s ease;
+        border: 1px solid var(--roi-edge-soft);
+        border-left-width: 3.5px;
+        border-radius: 9px;
+        transition: border-color .15s ease, background .15s ease;
       }
       #roi-helper-mvp-panel article.mvp-card:hover {
-        border-color: #64748b;
+        border-color: var(--roi-frame);
       }
       #roi-helper-mvp-panel article.mvp-card[data-state="window"] {
-        border-left-color: #f59e0b;
-        background: var(--roi-panel);
+        border-left-color: var(--roi-warning);
       }
       #roi-helper-mvp-panel article.mvp-card[data-state="upcoming"] {
-        border-left-color: #60a5fa;
+        border-left-color: var(--roi-info);
       }
       #roi-helper-mvp-panel article.mvp-card[data-state="passed"] {
-        border-left-color: #34d399;
+        border-left-color: var(--roi-success);
       }
       #roi-helper-mvp-panel article.mvp-card[data-state="unknown"] {
-        border-left-color: #4b5d75;
-        opacity: .92;
+        border-left-color: var(--roi-edge);
+        opacity: .9;
       }
 
       #roi-helper-mvp-panel .boss-head {
@@ -383,18 +438,18 @@
         gap: 11px;
       }
       #roi-helper-mvp-panel .portrait {
-        flex: 0 0 64px;
-        height: 64px;
+        flex: 0 0 60px;
+        height: 60px;
         display: grid;
         place-items: center;
-        border: 1px solid var(--roi-edge);
+        border: 1px solid var(--roi-edge-soft);
         border-radius: 8px;
-        background: var(--roi-panel);
+        background: var(--roi-inset);
         overflow: hidden;
       }
       #roi-helper-mvp-panel canvas {
-        width: 64px;
-        height: 64px;
+        width: 60px;
+        height: 60px;
         image-rendering: pixelated;
       }
       #roi-helper-mvp-panel .no-portrait {
@@ -417,9 +472,9 @@
       #roi-helper-mvp-panel h3 {
         margin: 0;
         color: var(--roi-text);
-        font-size: 16px;
+        font-size: 15px;
         font-weight: 700;
-        letter-spacing: .02em;
+        letter-spacing: .01em;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -428,26 +483,26 @@
         flex-shrink: 0;
         padding: 2px 8px;
         border-radius: 999px;
-        font-size: 11.5px;
-        font-weight: 650;
+        font-size: 11px;
+        font-weight: 700;
         font-variant-numeric: tabular-nums;
-        background: var(--roi-panel);
+        background: var(--roi-surface);
         color: var(--roi-muted);
-        border: 1px solid var(--roi-edge);
+        border: 1px solid var(--roi-edge-soft);
       }
       #roi-helper-mvp-panel .status-pill[data-state="window"] {
-        background: var(--roi-inset);
-        border-color: #b46914;
+        background: var(--roi-warn-soft);
+        border-color: color-mix(in srgb, var(--roi-warning) 45%, transparent);
         color: var(--roi-warning);
       }
       #roi-helper-mvp-panel .status-pill[data-state="upcoming"] {
-        background: var(--roi-inset);
-        border-color: #2f629e;
+        background: var(--roi-info-soft);
+        border-color: color-mix(in srgb, var(--roi-info) 45%, transparent);
         color: var(--roi-info);
       }
       #roi-helper-mvp-panel .status-pill[data-state="passed"] {
-        background: var(--roi-inset);
-        border-color: #256e59;
+        background: var(--roi-ok-soft);
+        border-color: color-mix(in srgb, var(--roi-success) 45%, transparent);
         color: var(--roi-success);
       }
 
@@ -456,15 +511,16 @@
         align-items: center;
         gap: 6px;
         color: var(--roi-muted);
-        font-size: 12px;
+        font-size: 11.5px;
         font-variant-numeric: tabular-nums;
       }
       #roi-helper-mvp-panel .source-tag {
-        padding: 0 5px;
+        padding: 1px 6px;
         border-radius: 4px;
-        background: var(--roi-panel);
+        background: var(--roi-info-soft);
         color: var(--roi-info);
-        font-size: 11px;
+        font-size: 10.5px;
+        font-weight: 600;
       }
 
       #roi-helper-mvp-panel .maps-list {
@@ -472,11 +528,11 @@
         flex-direction: column;
         gap: 7px;
         padding-top: 8px;
-        border-top: 1px solid var(--roi-edge);
+        border-top: 1px solid var(--roi-edge-soft);
       }
       #roi-helper-mvp-panel .multi-map-hint {
         color: var(--roi-muted);
-        font-size: 11.5px;
+        font-size: 11px;
       }
       #roi-helper-mvp-panel .map-row {
         display: flex;
@@ -484,8 +540,8 @@
         gap: 5px;
         padding: 7px 9px;
         border-radius: 7px;
-        background: var(--roi-panel);
-        border: 1px solid var(--roi-edge);
+        background: var(--roi-surface);
+        border: 1px solid var(--roi-edge-soft);
       }
       #roi-helper-mvp-panel .map-top {
         display: flex;
@@ -499,26 +555,26 @@
         gap: 5px;
         padding: 4px 9px;
         background: var(--roi-panel);
-        border-color: #395878;
+        border-color: var(--roi-edge);
         color: var(--roi-text);
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 600;
         text-align: left;
       }
       #roi-helper-mvp-panel .map-btn:hover {
         background: var(--roi-selected);
-        border-color: #5b87b5;
-        color: var(--roi-text);
+        border-color: var(--roi-frame);
+        color: var(--roi-title-text);
       }
       #roi-helper-mvp-panel .map-btn::after {
         content: '同帳號前往 ›';
         color: var(--roi-info);
-        font-size: 11.5px;
-        font-weight: 500;
+        font-size: 11px;
+        font-weight: 600;
       }
       #roi-helper-mvp-panel .interval-tag {
         color: var(--roi-muted);
-        font-size: 11.5px;
+        font-size: 11px;
         white-space: nowrap;
         font-variant-numeric: tabular-nums;
       }
@@ -527,7 +583,7 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        font-size: 12.5px;
+        font-size: 12px;
       }
       #roi-helper-mvp-panel .window-label {
         color: var(--roi-muted);
@@ -535,30 +591,30 @@
       }
       #roi-helper-mvp-panel .time {
         color: var(--roi-warning);
-        font-weight: 650;
+        font-weight: 700;
         font-variant-numeric: tabular-nums;
       }
       #roi-helper-mvp-panel .progress-track {
-        height: 3px;
+        height: 4px;
         border-radius: 999px;
-        background: var(--roi-panel);
+        background: var(--roi-inset);
         overflow: hidden;
       }
       #roi-helper-mvp-panel .progress-fill {
         height: 100%;
         border-radius: 999px;
-        background: #60a5fa;
+        background: var(--roi-info);
       }
-      #roi-helper-mvp-panel .progress-fill[data-state="window"] { background: #f59e0b; }
-      #roi-helper-mvp-panel .progress-fill[data-state="passed"] { background: #34d399; }
+      #roi-helper-mvp-panel .progress-fill[data-state="window"] { background: var(--roi-warning); }
+      #roi-helper-mvp-panel .progress-fill[data-state="passed"] { background: var(--roi-success); }
 
       #roi-helper-mvp-panel .empty-state {
         padding: 28px 16px;
         text-align: center;
         color: var(--roi-muted);
         background: var(--roi-panel);
-        border: 1px dashed #32445c;
-        border-radius: 10px;
+        border: 1px dashed var(--roi-edge);
+        border-radius: 9px;
       }
 
       #roi-helper-mvp-panel footer {
@@ -568,7 +624,7 @@
         gap: 12px;
         padding: 9px 16px;
         background: var(--roi-panel);
-        border-top: 1px solid var(--roi-edge);
+        border-top: 1px solid var(--roi-edge-soft);
       }
 
       @media (max-width: 560px) {
@@ -1375,9 +1431,8 @@
 
     // One controller owns the entire rotation, including the interval between party moves.
     function mountRotation() {
-      const details = node('details'), options = node('div');
+      const details = node('details', null, 'mvp-rotation'), options = node('div', null, 'mvp-rotation-list');
       details.append(node('summary', '自動輪替 MVP'), options);
-      options.style.cssText = 'max-height:28vh;overflow:auto;display:grid';
       const choices = [];
       for (const [boss, maps] of Object.entries(schedules)) {
         for (const [place, id, delay] of maps) {
@@ -1389,10 +1444,13 @@
           choices.push({ boss, id, place, delay, box });
         }
       }
-      const control = node('button', '開始輪替'), status = node('span');
+      const actions = node('div', null, 'mvp-rotation-actions');
+      const control = node('button', '開始輪替', 'roi-btn roi-btn-primary'), status = node('span');
       control.type = 'button';
       status.setAttribute('role', 'status');
-      details.append(control, status);
+      status.style.color = 'var(--roi-info)';
+      actions.append(control, status);
+      details.append(actions);
       toolbar.after(details);
       let running = null;
       function stop() {
