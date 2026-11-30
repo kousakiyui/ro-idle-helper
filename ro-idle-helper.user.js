@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         RO Idle 便利助手｜倉庫保護與跨城市場
 // @namespace    local.ro-idle.warehouse-helper
-// @version      3.5.8.14
-// @description  整合倉庫保護、跨城查價、掛機設定、背包精煉、全裝備精煉傷害標記、露天懸浮完整數值與插卡檢視及角色收支統計與個人 MVP 時刻表。
+// @version      3.5.8.18
+// @description  整合倉庫保護、跨城查價、掛機設定、全裝備精煉傷害標記、露天懸浮完整數值與插卡檢視及角色收支統計與個人 MVP 時刻表。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
 // @grant        unsafeWindow
@@ -17,11 +17,6 @@
 (() => {
   'use strict';
   const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
-  const validMaterialBatch = (value) => Number.isSafeInteger(value) && value >= 1 && value <= 1000;
-  function validateMaterialBatch(value) {
-    if (!validMaterialBatch(value)) throw Error('每次領料數量須為 1～1000 的整數');
-    return value;
-  }
   function isPlainRecord(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value) &&
       (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
@@ -208,9 +203,6 @@
     }
     for (const value of [data.favs, settings['roi-favorites-v1']]) add('roi-favorites-v1', value, validateFavorites);
     for (const value of [data.priceOptions, settings['warehouse-auto-protect-v1']]) add('warehouse-auto-protect-v1', value, validatePriceOptions);
-    for (const batch of [data.refineMaterialBatch, settings['roi-refine-material-batch-v1']]) {
-      add('roi-refine-material-batch-v1', batch, validateMaterialBatch);
-    }
     return [...new Map(writes)];
   }
   function commitBackupWrites(writes) {
@@ -239,8 +231,6 @@
     activeLogFlush: 120, idleLogFlush: 250, alertRenderGap: 250,
     // MVP background and render cadence.
     mvpCaptureGap: 1000, mvpBackground: 15000, mvpRender: 30000,
-    // Minimum spacing between native refinement-related requests (not a UI readiness check).
-    refineCommandGap: 1000,
     // Market refresh and query spacing.
     marketRefresh: 15000, marketSnapshotWait: 800, marketCrossSearchGap: 2200
   });
@@ -517,7 +507,7 @@
     const bagRowMap = bagMemo?.val ? new Map(bagMemo.val.rows.map((x) => [x.row, x])) : null;
     for (const img of document.querySelectorAll('li img[src*="/client/item/"], table.xp-table tr img[src*="/client/item/"]')) {
       const row = img.closest('li, table.xp-table tr');
-      if (!row || row.closest('#ro-helper-hud,#roi-helper-mvp-panel,[data-roi-market-browser],[data-roi-refine-helper]')) continue;
+      if (!row || row.closest('#ro-helper-hud,#roi-helper-mvp-panel,[data-roi-market-browser]')) continue;
       const itemId = Number(img.getAttribute('src')?.match(/\/(\d+)\.png/)?.[1]);
       if (!itemId) continue;
 
@@ -574,7 +564,7 @@
     }
 
     for (const box of document.querySelectorAll('.xp-sunken')) {
-      if (box.closest('#ro-helper-hud,#roi-helper-mvp-panel,[data-roi-market-browser],[data-roi-refine-helper]')) continue;
+      if (box.closest('#ro-helper-hud,#roi-helper-mvp-panel,[data-roi-market-browser]')) continue;
       box.querySelector(':scope > [data-ro-detail-ref-badge]')?.remove();
       if (box.querySelector('table, ul, ol, input[type="number"], [data-roi-price-search]')) continue;
       const imgs = box.querySelectorAll('img[src*="/client/item/"]');
@@ -671,7 +661,10 @@
   }
   const propsScanRetries = new WeakMap();
   const backpackScanRetries = new WeakMap();
-  const detailScanRetries = new WeakMap();
+  let refineIdentityEpoch = 0;
+  const positiveId = (value) => (typeof value === 'number' || (typeof value === 'string' && /^[1-9]\d*$/.test(value))) &&
+    Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
+  const snapshotCharacterId = (s) => positiveId(s?.character?.id ?? s?.characterId ?? s?.character?.characterId);
 
   function readFiberForUi(read) {
     try { return read(); }
@@ -827,12 +820,6 @@
       mktFavs = new Set(favs);
       renderMkt();
     }, validateFavorites);
-    listen('roi-refine-material-batch-v1', (batch) => {
-      if (refBusy) return;
-      refMaterialBatch = batch;
-      syncRefineSettings(refPanel);
-      syncRefineSettings(document.getElementById('pane-cfg'));
-    }, validateMaterialBatch);
     listen('roi-rare-auto-map-v1', (enabled) => applyRareAutoMap(enabled), validateRareAutoMap);
   }
 
@@ -1108,16 +1095,6 @@
         const cid = Number(d.characterId);
         if (state.charRosterLoaded && !state.myCharIds.has(cid)) return;
         const ch = d.snapshot.character;
-        let refineActorId = null;
-        if (foreground && refBusy && state.activeCharId !== cid) {
-          // 背包 Fiber 讀不到（逾時或 store 領先一個提交）時，改問遊戲原生 store 目前的角色。
-          const viaBackpack = readFiberForUi(() => refineActor(readBackpackContext(true)));
-          refineActorId = viaBackpack ?? nativeStoreActor(refineNativeStore, null, false);
-          refineDiag('api_detail', refineActorId === cid ? 'treated_as_switch' : 'other_char_ignored',
-            { viaBackpack: viaBackpack != null, confirmed: refineActorId != null, sameActor: refineActorId === cid });
-        }
-        // 背包或原生 store 能確認目前角色時，其他角色的明細回應只更新該角色的餘額。
-        foreground = foreground && (refineActorId == null || refineActorId === cid);
         if (foreground) {
           if (state.activeCharId !== cid) {
             combatHitMeter.reset();
@@ -1126,12 +1103,8 @@
               state.dmgSum = state.hits = state.maxDmg = state.damageTaken = 0;
               state.damageStartMs = state.accMs + (state.paused ? 0 : Date.now() - state.lastResumed);
             }
-            // 初始化助手角色時，精煉工作階段可能已從原生背包認出同一角色。
-            if (state.activeCharId != null || refineActorId !== cid) {
-              refineIdentityEpoch++;
-              pageNet.events.dispatchEvent(new Event('ui-abort'));
-              refSelected.clear();
-            }
+            refineIdentityEpoch++;
+            pageNet.events.dispatchEvent(new Event('ui-abort'));
           }
           state.activeCharId = cid;
           state.activeCharName = ch.name || d.name;
@@ -1156,19 +1129,6 @@
   // 頁面（遊戲）發出的 fetch 進行中／已完成數；腳本自己的輪詢走 pollFetch，不計入。
   // events：每個遊戲請求完成時發 'settled'（detail: path/method/status），全隊移動等流程用來取代固定等待。
   const pageNet = { inFlight: 0, settled: 0, events: new EventTarget() };
-  let refineCommandWatch = null;
-  function matchRefineCommand(path, method, body, watch) {
-    if (!watch || method !== 'POST' || path !== `/api/characters/${watch.characterId}/commands`
-        || typeof body !== 'string') return false;
-    try {
-      const { commandId, command } = JSON.parse(body);
-      if (typeof commandId !== 'string' || !commandId || (watch.type === 'equip' ? command?.type !== 'equip' : command?.type !== 'refine' || command.skill !== true) || command.uid !== watch.uid
-          || (watch.commandId && watch.commandId !== commandId)) return false;
-      watch.commandId = commandId;
-      watch.pending++;
-      return true;
-    } catch { return false; }
-  }
 
   try {
     const origFetch = page.fetch;
@@ -1179,18 +1139,11 @@
         const isDetail = /^\/api\/characters\/\d+$/.test(path);
         const request = isDetail ? ++detailRequest : 0;
         const method = String(args[1]?.method || args[0]?.method || 'GET').toUpperCase();
-        const watch = refineCommandWatch;
-        const watched = matchRefineCommand(path, method, args[1]?.body, watch);
         pageNet.inFlight++;
         let res;
         try { res = await origFetch.apply(this, args); }
         finally {
           pageNet.inFlight--; pageNet.settled++;
-          if (watched) {
-            watch.pending--;
-            watch.status = res?.status ?? 0;
-            watch.settled++;
-          }
           try { pageNet.events.dispatchEvent(new CustomEvent('settled', { detail: { path, method, status: res?.status ?? 0 } })); } catch {}
         }
         if (path === '/api/characters' || isDetail) {
@@ -1730,7 +1683,7 @@
       <div style="font-size:12px;color:var(--roi-text);margin-bottom:10px;"><span data-sale-caption></span>｜核對無誤後按「確認出售」，遊戲仍會顯示原生販售確認。</div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="xp-btn small" id="wh-rev-cancel">取消</button>
-        <button type="button" class="xp-btn small" id="wh-rev-ok" style="background:linear-gradient(135deg,#16763a,#136039);color:#fff;font-weight:bold;border:none;">確認出售</button>
+        <button type="button" class="roi-btn roi-btn-ok" id="wh-rev-ok">確認出售</button>
       </div>
     `;
     const itemsBox = dlg.children[1];
@@ -1767,11 +1720,10 @@
       if (!bar) {
         bar = document.createElement('div');
         bar.dataset.roWhBar = '';
-        bar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0 6px;padding:6px 10px;background:var(--roi-panel);border-left:3px solid #f59e0b;border-radius:6px;font-size:11.5px;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
-        const mkBtn = (txt, fn, bg = '') => {
+        bar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0 6px;padding:6px 10px;background:var(--roi-panel);border:1px solid var(--roi-edge-soft);border-left:3px solid var(--roi-warning);border-radius:var(--roi-radius-sm);font-size:11.5px;box-shadow:0 2px 8px var(--roi-shadow);';
+        const mkBtn = (txt, fn, variant = '') => {
           const b = document.createElement('button');
-          b.type = 'button'; b.className = 'xp-btn small'; b.textContent = txt;
-          if (bg) b.style.cssText = `background:${bg};color:#fff;font-weight:bold;border:none;`;
+          b.type = 'button'; b.className = variant ? `roi-btn ${variant}` : 'roi-btn'; b.textContent = txt;
           b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); fn(); };
           return b;
         };
@@ -1807,7 +1759,7 @@
               if (li.dataset.roiWhLocked !== undefined) { if (cb.checked) { cb.click(); cnt--; } continue; }
               if (!cb.checked && cnt < 100) { cb.click(); if (++cnt % 15 === 0) await sleep(10); }
             }
-          }, 'linear-gradient(135deg,#a34f05,#854009)'),
+          }, 'roi-btn-warn'),
           mkBtn('🔒 本頁全鎖', () => bulkWhLock(f, true)),
           mkBtn('🔓 本頁全解', () => bulkWhLock(f, false)),
           pinsLabel, reviewLabel,
@@ -1949,7 +1901,6 @@
     if (/^(?:換角色|切換角色|登出|登入)$/.test(caption)) {
       refineIdentityEpoch++;
       pageNet.events.dispatchEvent(new Event('ui-abort'));
-      refSelected.clear();
     }
     const f = e.target.closest('fieldset');
     if (!f) return;
@@ -2352,8 +2303,8 @@
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="xp-btn small" data-box-close>關閉</button>
-        <button type="button" class="xp-btn small" data-box-stop style="background:#dc2626;color:#fff;border:none;display:none;">⏹ 停止</button>
-        <button type="button" class="xp-btn small" data-box-start style="background:linear-gradient(135deg,#a34f05,#854009);color:#fff;font-weight:bold;border:none;">🚀 開始開箱</button>
+        <button type="button" class="roi-btn roi-btn-danger" data-box-stop style="display:none;">⏹ 停止</button>
+        <button type="button" class="roi-btn roi-btn-primary" data-box-start>🚀 開始開箱</button>
       </div>
     `;
     document.body.appendChild(dlg);
@@ -2507,11 +2458,11 @@
         if (!btn) {
           btn = document.createElement('button');
           btn.type = 'button';
-          btn.className = 'xp-btn small';
+          btn.className = 'roi-btn roi-btn-warn';
           btn.dataset.roiWhOpenBox = String(itemId);
           btn.textContent = '📦 開箱';
           btn.title = '直接在倉庫領出、開箱並自動存回倉庫';
-          btn.style.cssText = 'margin-left:4px;padding:1px 6px;font-size:11px;background:linear-gradient(135deg,#a34f05,#854009);color:#fff;border:none;border-radius:4px;cursor:pointer;';
+          btn.style.cssText = 'margin-left:4px;padding:1px 6px;font-size:11px;';
           btn.onclick = (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -2716,7 +2667,7 @@
       if (!panel?.isConnected || !root.contains(panel)) {
         panel = document.createElement('div');
         panel.dataset.roRareHelper = '';
-        panel.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0;padding:6px 10px;background:var(--roi-panel);border-left:3px solid #38bdf8;border-radius:6px;font-size:11.5px;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
+        panel.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0;padding:6px 10px;background:var(--roi-panel);border:1px solid var(--roi-edge-soft);border-left:3px solid var(--roi-info);border-radius:var(--roi-radius-sm);font-size:11.5px;box-shadow:0 2px 8px var(--roi-shadow);';
         const statusSpan = document.createElement('span');
         statusSpan.dataset.roRareStatus = ''; statusSpan.style.color = 'var(--roi-success)';
         statusSpan.textContent = rareAutoMap ? '稀有掉落自動同步已開啟' : '稀有掉落自動同步已關閉';
@@ -3197,34 +3148,6 @@
     // 怪物自動同步也會更新同一份草稿，等原生提交這次變動後再補道具。
     if (monsterSyncPanels.get(monAnchor)?.(monHost) !== 'updated') lootSyncPanels.get(lootAnchor)?.(itemGroup);
   }
-
-  const refSelected = new Set();
-  const refineCategories = {
-    all: '全部', weapon: '武器', armor: '鎧甲', shield: '盾牌',
-    head: '頭飾', garment: '披肩', shoes: '鞋子'
-  };
-  let refCategory = 'all';
-  let refinePack;
-
-  function refineCategory(item) {
-    const slots = item?.slots ?? [];
-    return ['weapon', 'armor', 'shield', 'head', 'garment', 'shoes'].find((category) =>
-      category === 'head' ? slots.some((slot) => slot.startsWith('head')) : slots.includes(category));
-  }
-
-  function canRefine(stack) {
-    if (!stack || stack.locked || stack.broken || stack.unidentified) return false;
-    const item = refinePack?.items.get(stack.itemId);
-    if (item?.category !== 'equipment' || !item.refineable) return false;
-    const category = refineCategory(item);
-    const level = Math.min(4, Math.max(1, item.weaponLevel ?? 1));
-    const steps = category === 'weapon' ? refinePack.refine?.weapon?.[level] : refinePack.refine?.armor;
-    const plus = stack.refine ?? 0;
-    return Boolean(category && plus < 10 && steps?.[plus]);
-  }
-  let refPanel = null, refOpen = false, refBusy = false, refStop = false, refStopReason = null, refTargetPlus = 6, refMode = 'round_robin', refSkipConfirm = true, refAutoWh = true;
-  let refMaterialBatch = readValidatedSetting('roi-refine-material-batch-v1', validateMaterialBatch, 20);
-
   let bagMemo = null;
   const bagFastMiss = new WeakMap();
 
@@ -3440,7 +3363,7 @@
   }
 
   document.addEventListener('click', (event) => {
-    if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || refBusy) return;
+    if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
     const modern = target.closest('[role="listbox"][aria-label="道具"] [role="option"], [role="group"][aria-label="道具"] button[aria-selected]');
@@ -3467,985 +3390,6 @@
     if (!cartShortcutBusy) void putStackInCart(root, inventoryTab, cartTab, stack);
   }, true);
 
-  const isEligibleEquip = (r) => canRefine(r.st);
-
-  const refineRowsForPage = (rows) => rows.filter((row) =>
-    isEligibleEquip(row) && (refCategory === 'all' || refineCategory(refinePack.items.get(row.st.itemId)) === refCategory));
-
-  function findNativeDetailBtn(table, uid, matcher) {
-    if (table.matches('[aria-label="道具"]')) {
-      const detail = table.parentElement?.querySelector(':scope > [role="region"][aria-label="道具詳情"]');
-      const close = detail && uniqueVisible(detail, 'button[aria-label="關閉物品資訊"]');
-      const props = close && getCommittedProps(close, (p) => p.uid === uid && typeof p.onClose === 'function');
-      if (!props) return null;
-      if (!matcher) return close;
-      const buttons = [...detail.querySelectorAll('button')].filter((el) => visible(el) && matcher(clean(el.textContent)));
-      return buttons.length === 1 ? buttons[0] : null;
-    }
-    const tree = currentFiberRoot(table);
-    if (!tree) return null;
-    const budget = createFiberScanBudget(table, detailScanRetries);
-    const search = (root, limit) => {
-      const stack = [{ fiber: root, matching: false }];
-      while (stack.length && limit-- > 0) {
-        budget.step();
-        const { fiber, matching } = stack.pop();
-        const props = fiber.memoizedProps;
-        const inDetail = matching || (props?.uid === uid &&
-          (props.s?.inventory || typeof props.onClose === 'function'));
-        const el = fiber.stateNode;
-        if (inDetail && el?.tagName === 'BUTTON' && visible(el) && (!matcher || matcher(clean(el.textContent)))) return el;
-        if (fiber.child) stack.push({ fiber: fiber.child, matching: inDetail });
-        if (fiber !== root && fiber.sibling) stack.push({ fiber: fiber.sibling, matching });
-      }
-      return null;
-    };
-    const host = bagMemo?.table === table ? bagMemo.val.host : table;
-    let local = getReactFiber(host);
-    if (local) {
-      let root = local;
-      while (root.return) root = root.return;
-      if (root !== tree) local = local.alternate;
-    }
-    const result = (local && search(local, 10000)) || search(tree, 80000);
-    budget.complete();
-    return result;
-  }
-
-  let refineIdentityEpoch = 0;
-  async function readRefineDetail(table, uid, matcher, session) {
-    for (let attempt = 0; ; attempt++) {
-      try { return findNativeDetailBtn(table, uid, matcher); }
-      catch (error) {
-        if (!(error instanceof FiberTraversalTimeout) || attempt >= 3) throw error;
-      }
-      await new Promise(resolve => {
-        const frame = requestAnimationFrame(() => { clearTimeout(timer); resolve(); });
-        const timer = setTimeout(() => { cancelAnimationFrame(frame); resolve(); }, 100);
-      });
-      assertRefineTarget(session, uid);
-      if (!table.isConnected) throw Error('原生操作按鈕已變動，已停止');
-    }
-  }
-
-  const positiveId = (value) => (typeof value === 'number' || (typeof value === 'string' && /^[1-9]\d*$/.test(value))) &&
-    Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
-  const snapshotCharacterId = (s) => positiveId(s?.character?.id ?? s?.characterId ?? s?.character?.characterId);
-  let refineNativeStore = null;
-
-  // requireExactSnapshot=false：遊戲先寫入 store、React 尚未提交時，背包 Fiber 仍是上一份 snapshot；
-  // 只要兩份 snapshot 沒有身分矛盾（角色 ID／名稱不同），就以 store 的 characterId 為準。
-  function nativeStoreActor(store, snapshot, requireExactSnapshot = true) {
-    if (!store || typeof store.getState !== 'function' || typeof store.subscribe !== 'function' ||
-        typeof store.getInitialState !== 'function' || typeof store.setState !== 'function') return null;
-    try {
-      const state = store.getState();
-      if (!state?.snapshot?.character || !Array.isArray(state.snapshot.inventory)) return null;
-      if (snapshot && state.snapshot !== snapshot) {
-        if (requireExactSnapshot) return null;
-        const knownId = snapshotCharacterId(snapshot), liveId = snapshotCharacterId(state.snapshot);
-        const knownName = snapshot.character?.name, liveName = state.snapshot.character?.name;
-        if ((knownId && liveId && knownId !== liveId) || (knownName && liveName && knownName !== liveName)) return null;
-      }
-      return positiveId(state.characterId);
-    } catch { return null; }
-  }
-
-  function findRefineNativeStore(host, snapshot) {
-    const root = currentFiberRoot(host);
-    if (!root) return null;
-    let route = fiberRouteMap.get(host);
-    let fiber = root;
-    for (const step of route ?? []) fiber = step === 'c' ? fiber?.child : fiber?.sibling;
-    if (fiber?.stateNode !== host) {
-      // 背包的 snapshot 可來自 Hook，未必存在符合條件的祖先 props，
-      // 因此不能假設 readBackpackContext 已建立這條 DOM 路徑快取。
-      getCommittedProps(host, () => true);
-      route = fiberRouteMap.get(host);
-      if (!route) return null;
-      fiber = root;
-      for (const step of route) fiber = step === 'c' ? fiber?.child : fiber?.sibling;
-    }
-    if (fiber?.stateNode !== host) return null;
-    // 遊戲以 Zustand 分開保存 characterId 與 snapshot。
-    // 只讀目前背包／倉庫祖先的 Hook 依賴，並核對同一份 snapshot。
-    for (let depth = 0; fiber && depth < 80; depth++, fiber = fiber.return) {
-      if (typeof fiber.type !== 'function') continue;
-      let hook = fiber.memoizedState;
-      for (let count = 0; hook && count < 200; count++, hook = hook.next) {
-        const memo = hook.memoizedState;
-        const deps = Array.isArray(memo) && Array.isArray(memo[1]) ? memo[1] : [];
-        for (const candidate of deps) {
-          if (nativeStoreActor(candidate, snapshot)) return candidate;
-        }
-      }
-    }
-    return null;
-  }
-
-  function refineActor(context) {
-    const direct = snapshotCharacterId(context?.s);
-    if (direct) return direct;
-    const cached = nativeStoreActor(refineNativeStore, context?.s, false);
-    if (cached) return cached;
-    const host = context?.table || [...document.querySelectorAll('fieldset')].find((field) =>
-      visible(field) && /^倉庫(?:\s*[（(]|$)/.test(clean(field.querySelector('legend')?.textContent)));
-    const props = host && getCommittedProps(host, (p) => Boolean((p?.s ?? p?.snap)?.character));
-    const snapshot = context?.s ?? props?.s ?? props?.snap;
-    const actor = snapshotCharacterId(snapshot) || positiveId(props?.characterId ?? props?.charId);
-    if (actor) return actor;
-    // 找不到新的 store 時保留原本已驗證的快取，避免一次落差就清掉身分來源。
-    const found = host && findRefineNativeStore(host, snapshot);
-    if (found) refineNativeStore = found;
-    return nativeStoreActor(found || refineNativeStore, snapshot, false);
-  }
-
-  // 測試版診斷：預設關閉（localStorage roi-refine-diag=1 或面板開關）。只留最近 30 筆，
-  // 只存布林、數字與固定階段名稱，不含玩家名稱、角色識別碼、憑證或 API 回應內容。
-  const refineBuild = '3.5.8.14';
-  const refineDiagLimit = 30;
-  const refineDiagLog = [];
-  let refineDiagStart = 0;
-  const refineDiagEnabled = () => { try { return localStorage.getItem('roi-refine-diag') === '1'; } catch { return false; } };
-  function refineDiagReset() { refineDiagLog.length = 0; refineDiagStart = performance.now(); }
-  function refineDiag(stage, event, detail = {}) {
-    if (!refineDiagEnabled()) return;
-    const entry = { t: Math.round(performance.now() - refineDiagStart), stage, event };
-    for (const [key, value] of Object.entries(detail)) {
-      if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) entry[key] = value;
-      else if (key === 'reason' && typeof value === 'string') entry.reason = value.replace(/【[^】]*】/g, '【…】').slice(0, 48);
-    }
-    refineDiagLog.push(entry);
-    if (refineDiagLog.length > refineDiagLimit) refineDiagLog.shift();
-  }
-  const refineDiagSummary = () => {
-    const stop = [...refineDiagLog].reverse().find((entry) => entry.stage === 'stop');
-    return JSON.stringify({ build: refineBuild, stopStage: stop?.event ?? null, stopReason: stop?.reason ?? null, events: refineDiagLog }, null, 1);
-  };
-
-  const refineItemSignature = (item) => JSON.stringify([item.itemId, item.cards ?? [], item.forged ?? null]);
-  function assertRefineRun(session, allowStopped) {
-    if (!allowStopped && refStop) throw Error(refStopReason === 'left_backpack' ? '已離開背包頁面' : '已手動停止精煉');
-    if (document.hidden) throw Error('遊戲分頁已切到背景');
-    if (!session || session.epoch !== refineIdentityEpoch ||
-        (state.activeCharId != null && Number(state.activeCharId) !== session.characterId)) {
-      throw Error('偵測到角色切換，已停止精煉');
-    }
-  }
-
-  function assertRefineSession(session, allowStopped = false) {
-    assertRefineRun(session, allowStopped);
-    const context = readBackpackContext(true);
-    if ((session.modern && !context) || (context && session.modern !== undefined && Boolean(context.modern) !== session.modern)) {
-      refineDiag('session', 'ui_switched', { hasContext: Boolean(context) });
-      throw Error('背包介面已切換，已停止');
-    }
-    const actor = refineActor(context);
-    if (actor !== session.characterId) {
-      refineDiag('session', 'actor_unconfirmed', { actorKnown: actor != null, hasStore: refineNativeStore != null, hasContext: Boolean(context), hidden: document.hidden });
-      throw Error('無法確認仍是起始角色，已停止');
-    }
-    return context;
-  }
-
-  function assertRefineTarget(session, uid, allowMissing = false) {
-    assertRefineSession(session, session.restoring === true);
-    const b = readBackpackContext(true);
-    const item = b?.s.inventory.find((stack) => stack.uid === uid);
-    if (!item && allowMissing) return b;
-    if (!item || session.items.get(uid) !== refineItemSignature(item)) throw Error('目標裝備已變動，已停止');
-    return b;
-  }
-
-  async function refineAwait(session, promise, allowStopped = false) {
-    const value = await promise;
-    assertRefineSession(session, allowStopped || session.restoring === true);
-    if (session.targetUid != null) assertRefineTarget(session, session.targetUid, true);
-    return value;
-  }
-
-  function clickRefineControl(session, button, uid) {
-    assertRefineSession(session, session.restoring === true);
-    if (uid != null) assertRefineTarget(session, uid);
-    if (!button?.isConnected || button.disabled) throw Error('原生操作按鈕已變動，已停止');
-    button.click();
-  }
-
-  let lastRefineCommandAt = -Infinity;
-  async function waitForRefineCommandSlot(session) {
-    let remaining = TIMING.refineCommandGap - (performance.now() - lastRefineCommandAt);
-    while (remaining > 0) {
-      await refineAwait(session, sleep(remaining));
-      remaining = TIMING.refineCommandGap - (performance.now() - lastRefineCommandAt);
-    }
-    assertRefineSession(session, session.restoring === true);
-  }
-
-  function clickRefineCommand(session, button, uid) {
-    // Reserve the slot before dispatching the native click, including synchronous responses.
-    lastRefineCommandAt = performance.now();
-    clickRefineControl(session, button, uid);
-  }
-
-  function stopRefine(reason = 'manual') {
-    refStop = true;
-    refStopReason = reason;
-    pageNet.events.dispatchEvent(new Event('ui-abort'));
-  }
-
-  function waitForRefineUi(session, check, options = {}) {
-    const { root, timeout, allowStopped = false } = options;
-    return waitForUi(expired => {
-      assertRefineSession(session, allowStopped || session.restoring === true);
-      return check(expired);
-    }, {
-      root, timeout,
-      shouldAbort: () => assertRefineRun(session, allowStopped || session.restoring === true)
-    });
-  }
-
-  async function selectBagItemRow(uid, session) {
-    assertRefineTarget(session, uid);
-    const b = readBackpackContext(true);
-    const row = b?.rows.find((r) => r.uid === uid);
-    const btn = row?.button || (row && [...row.row.querySelectorAll('td button')].find((x) => !x.disabled && !x.closest('[data-roi-refine-helper]')));
-    if (!btn) throw Error('找不到該裝備列');
-    if (!findNativeDetailBtn(b.table, uid)) clickRefineControl(session, btn, uid);
-    const detail = await waitForRefineUi(session, () => {
-      const live = assertRefineTarget(session, uid);
-      return live && findNativeDetailBtn(live.table, uid) && live;
-    }, { timeout: 2400 });
-    if (!detail) throw Error('找不到該裝備明細');
-    return detail;
-  }
-
-  async function equipItemByUid(uid, session) {
-    let b = await refineAwait(session, selectBagItemRow(uid, session));
-    b = assertRefineTarget(session, uid);
-    if (Object.values(b.s.equipment || {}).includes(uid)) return b;
-    const eqBtn = await readRefineDetail(b.table, uid, (t) => t === '裝備', session);
-    if (!eqBtn || eqBtn.disabled) throw Error('此職業無法穿戴該裝備進行忽克連精煉');
-    await waitForRefineCommandSlot(session);
-    b = assertRefineTarget(session, uid);
-    if (Object.values(b.s.equipment || {}).includes(uid)) return b;
-    const watch = { type: 'equip', characterId: session.characterId, uid, pending: 0, settled: 0, status: 0 };
-    refineCommandWatch = watch;
-    try {
-      clickRefineCommand(session, findNativeDetailBtn(b.table, uid, t => t === '裝備'), uid);
-      const equipped = await waitForRefineUi(session, () => {
-        const live = assertRefineTarget(session, uid);
-        if (watch.settled && !watch.pending && watch.status >= 400 && watch.status < 500)
-          throw Error('穿戴請求被拒絕（HTTP ' + watch.status + '），請查看遊戲提示');
-        return live && Object.values(live.s.equipment || {}).includes(uid) && live;
-      }, { root: b.host?.parentElement, timeout: 10000 });
-      if (!equipped) throw Error(!watch.commandId ? '未觀察到穿戴請求，請查看遊戲提示'
-        : watch.status >= 200 && watch.status < 300 ? '穿戴已回應，背包尚未確認指定裝備'
-        : '穿戴請求結果不明，請核對裝備欄');
-      return equipped;
-    } finally {
-      refineDiag('equip', 'end', { sent: Boolean(watch.commandId), status: watch.status });
-      refineCommandWatch = null;
-    }
-  }
-
-  function planRefineWithdrawal(storage, snapshot, wantedItemIds, targetPlusLimit, limitsById, maxItems, materialQuantity) {
-    if (!Array.isArray(storage?.items) || !isPlainRecord(storage.fees)) throw Error('無法確認倉庫庫存');
-    if (materialQuantity !== null && !validMaterialBatch(materialQuantity)) throw Error('領料數量不正確');
-    const sids = new Set();
-    const candidates = storage.items.filter((item) => {
-      if (!item || !wantedItemIds.has(item.itemId)) return false;
-      if (!Number.isSafeInteger(item.sid) || item.sid <= 0 || sids.has(item.sid) ||
-          !Number.isSafeInteger(item.qty) || item.qty <= 0) throw Error('無法確認倉庫物品或數量');
-      sids.add(item.sid);
-      if (materialQuantity !== null) return refinePack.items.get(item.itemId)?.category === 'material';
-      return item.qty === 1 && canRefine(item) && (item.refine ?? 0) < (limitsById ? limitsById.get(item.itemId) ?? 0 : targetPlusLimit);
-    }).sort((a, b) => a.itemId - b.itemId || (a.refine ?? 0) - (b.refine ?? 0) || a.sid - b.sid);
-    if (!candidates.length) return [];
-
-    const fee = Object.hasOwn(storage.fees, snapshot.mapId) ? storage.fees[snapshot.mapId] : null;
-    if (!Number.isSafeInteger(fee) || fee < 0 || snapshot.activity === 'dead') throw Error('目前無法使用城鎮倉庫');
-    if (!(snapshot.character.zeny >= fee)) throw Error('Zeny 不足以支付倉庫費');
-    const maxWeight = snapshot.derived?.weightMax;
-    if (!Number.isFinite(snapshot.weight) || snapshot.weight < 0 ||
-        !Number.isFinite(maxWeight) || maxWeight <= 0 || !Array.isArray(snapshot.inventory)) throw Error('無法確認背包剩餘容量');
-    let freeUnits = Math.round(maxWeight * 10) - Math.round(snapshot.weight * 10);
-    let freeSlots = 100 - snapshot.inventory.length;
-    const picked = [];
-    for (const item of candidates) {
-      const weight = refinePack.items.get(item.itemId)?.weight;
-      if (!Number.isFinite(weight) || weight < 0) throw Error('無法確認物品重量');
-      const units = Math.round(weight * 10);
-      const merge = materialQuantity !== null && snapshot.inventory.some(stack => stack.itemId === item.itemId &&
-        Boolean(stack.locked) === Boolean(item.locked) && Boolean(stack.bound) === Boolean(item.bound) &&
-        (stack.expiresWallMs ?? 0) === (item.expiresWallMs ?? 0));
-      if (freeSlots <= 0 && !merge) continue;
-      if (freeUnits < 0) break;
-      const capacity = units ? Math.floor(freeUnits / units) : item.qty;
-      const quantity = Math.min(materialQuantity ?? 1, item.qty, capacity);
-      if (quantity < 1) continue;
-      picked.push({ sid: item.sid, id: item.itemId, refine: item.refine ?? 0, quantity });
-      freeUnits -= quantity * units;
-      if (!merge) freeSlots--;
-      if (picked.length >= maxItems || materialQuantity !== null) break;
-    }
-    if (!picked.length) throw Error('背包空間或負重不足，無法領倉');
-    return picked;
-  }
-
-  async function tryWithdrawFromWarehouse(wantedItemIds, targetPlusLimit, setStatus, limitsById, maxItems = 15, session, materialQuantity = null) {
-    const readBackpack = () => {
-      const b = session.targetUid != null ? assertRefineTarget(session, session.targetUid) : assertRefineSession(session);
-      if (!b) throw Error('請保持原角色的背包頁開啟');
-      return b;
-    };
-    const start = readBackpack();
-    const uid = session.targetUid;
-    const targetRefine = uid == null ? null : start.s.inventory.find(item => item.uid === uid).refine ?? 0;
-    await waitForRefineCommandSlot(session);
-    const { storage } = await partyApiJson('/api/storage');
-    readBackpack();
-    const id = session.characterId;
-    const server = await partyApiJson(`/api/characters/${id}?deferCatchup=1`);
-    const live = readBackpack();
-    const snapshot = server?.snapshot;
-    if (Number(server?.characterId) !== id || !snapshot?.character || !Number.isSafeInteger(server.commandRevision) ||
-        live.s.mapId !== snapshot.mapId || (uid != null &&
-          (live.s.inventory.find(item => item.uid === uid)?.refine ?? 0) !== targetRefine)) {
-      throw Error('角色狀態或目標已變動，已停止領倉');
-    }
-    if (uid != null) {
-      const item = snapshot.inventory?.find?.(stack => stack.uid === uid);
-      if (!item || refineItemSignature(item) !== session.items.get(uid) || (item.refine ?? 0) !== targetRefine) {
-        throw Error('伺服器上的精煉目標已變動，已停止領倉');
-      }
-    }
-    const picked = planRefineWithdrawal(storage, snapshot, wantedItemIds, targetPlusLimit, limitsById, maxItems, materialQuantity);
-    if (!picked.length) return [];
-    const quantity = picked.reduce((total, item) => total + item.quantity, 0);
-    setStatus(materialQuantity === null ? `📦 背景領取 ${picked.length} 件裝備` : `📦 背景領取 ${quantity} 個材料`);
-    const items = picked.map(({ sid, quantity: qty }) => ({ sid, qty }));
-    readBackpack();
-    lastRefineCommandAt = performance.now();
-    try {
-      await partyCommand(id, { type: 'storageWithdraw', items }, server.commandRevision);
-    } catch (error) {
-      if (error.status >= 400 && error.status < 500 && error.status !== 408 && error.code !== 'INVALID_RESPONSE') throw error;
-      throw Error('領倉結果不明，請確認背包與倉庫。此批不會重送。');
-    }
-    // 送出後的入帳驗證由呼叫端依材料數量或新增裝備 UID 進行。
-    return picked;
-  }
-
-  const isWeaponRefineButton = (text) => /^武器精[練煉]\s*\(\s*技能(?:[,\s)]|$)/.test(text);
-  const isNpcRefineButton = (text) => /^請.+精[煉練]$/.test(text);
-  const weaponRefineLevel = (snapshot) => snapshot.character.skills?.WS_WEAPONREFINE ?? 0;
-  const materialCount = (inventory, id) => inventory.reduce((sum, item) =>
-    item.itemId === id && Number.isSafeInteger(item.qty) && item.qty > 0 ? sum + item.qty : sum, 0);
-
-  function safeRefineCost(steps, from, to) {
-    if (!steps || !Number.isSafeInteger(to) || to <= from || to > steps.length) return null;
-    const materials = new Map();
-    let zeny = 0;
-    for (const step of steps.slice(from, to)) {
-      if (!step || step.rate !== 100 || !positiveId(step.material) || !Number.isSafeInteger(step.price) || step.price < 0) return null;
-      zeny += step.price;
-      materials.set(step.material, (materials.get(step.material) ?? 0) + 1);
-    }
-    return { materials, zeny };
-  }
-
-  // 已付費、材料已扣、等級未升，且點擊後遊戲送出的請求都已回應（且之後沒有新的回應）時，
-  // 不同事件喚醒的連續兩讀一致才提前判定；8 秒上限會再做一次最終確認。
-  function refineNoUpgradeSettled(gate, confirmed, net) {
-    if (!confirmed || net.inFlight > 0 || net.settled <= gate.since) { gate.candidate = null; return false; }
-    if (gate.candidate === net.settled) return true;
-    gate.candidate = net.settled;
-    return false;
-  }
-
-  async function waitForRefineMaterial(session, id, expectedQty) {
-    let backpackReady = false;
-    try {
-      const received = await waitForRefineUi(session, () => {
-        const b = readBackpackContext(true);
-        backpackReady = Boolean(b);
-        return b && materialCount(b.s.inventory, id) >= expectedQty;
-      }, { timeout: 4000 });
-      if (received) return;
-    } catch (error) {
-      throw Error(`已送出領倉，確認入帳時停止（${error.message}）。請確認背包與倉庫。`);
-    }
-    throw Error(backpackReady
-      ? '已送出領倉，但材料入帳逾時。請確認背包與倉庫。'
-      : '已送出領倉，但等待入帳逾時時背包介面仍未就緒。請確認背包與倉庫。');
-  }
-
-  async function replenishRefineMaterials(session, uid, refine, materials, setStatus) {
-    const readInventory = () => {
-      const { inventory } = assertRefineTarget(session, uid).s;
-      if ((inventory.find((item) => item.uid === uid).refine ?? 0) !== refine) throw Error('補料期間裝備精煉值已變動');
-      return inventory;
-    };
-    for (const [id, required] of materials) {
-      let quantity = materialCount(readInventory(), id);
-      while (quantity < required) {
-        const picked = await tryWithdrawFromWarehouse(new Set([id]), 10, setStatus, null, 1, session, refMaterialBatch);
-        const expected = quantity + (picked[0]?.quantity ?? 0);
-        if (picked.length) await waitForRefineMaterial(session, id, expected);
-        const received = materialCount(readInventory(), id);
-        if (!picked.length) return id;
-        if (expected <= quantity || received < expected) throw Error('補料後無法確認背包材料增加，已停止');
-        quantity = received;
-      }
-    }
-    return null;
-  }
-
-  function waitForRefineResult(session, uid, options) {
-    const { root, curPlus, material, beforeMatQty, beforeZeny, beforeSp, useSkill, settleGate, commandWatch } = options;
-    let previouslyConfirmed = false;
-    const skillMaterialGate = { since: settleGate.since, candidate: null };
-    let previousMaterialOutcome = null;
-    return waitForRefineUi(session, expired => {
-      const b = assertRefineTarget(session, uid, true);
-      const nowSt = b?.s.inventory.find(x => x.uid === uid);
-      if (!b) {
-        previouslyConfirmed = false;
-        settleGate.candidate = skillMaterialGate.candidate = null;
-        previousMaterialOutcome = null;
-        return null;
-      }
-      const tracked = Boolean(commandWatch?.commandId);
-      const net = tracked
-        ? { inFlight: commandWatch.pending, settled: settleGate.since + commandWatch.settled }
-        : pageNet;
-      const acknowledged = !tracked || (commandWatch.status >= 200 && commandWatch.status < 300 && net.inFlight === 0);
-      if (tracked && (commandWatch.status === 429 || (expired && commandWatch.status >= 400 && commandWatch.status < 500))
-          && net.inFlight === 0) {
-        throw Error(`神工匠精練請求被拒絕（HTTP ${commandWatch.status}），請查看遊戲提示`);
-      }
-      const paid = useSkill ? b.s.character.sp <= beforeSp - 5 : b.s.character.zeny < beforeZeny;
-      if (nowSt && (nowSt.refine || 0) === curPlus + 1) return { kind: 'success', b, nowSt };
-      if (!nowSt && paid && acknowledged) return { kind: 'broken', b };
-      const materialUsed = Boolean(material && materialCount(b.s.inventory, material) < beforeMatQty);
-      const atOrBelow = nowSt && (nowSt.refine || 0) <= curPlus;
-      // A recovered SP value can hide the skill cost. Confirm the same equipment
-      // outcome twice against the depleted ore and a settled request.
-      const materialOutcome = useSkill && acknowledged && materialUsed ?
-        (!nowSt ? 'broken' : atOrBelow ? 'failed' : null) : null;
-      if (materialOutcome !== previousMaterialOutcome) skillMaterialGate.candidate = null;
-      previousMaterialOutcome = materialOutcome;
-      if (refineNoUpgradeSettled(skillMaterialGate, Boolean(materialOutcome), net)
-          || (expired && tracked && materialOutcome && acknowledged)) return { kind: materialOutcome, b };
-      const confirmedNoUpgrade = Boolean(acknowledged && atOrBelow && paid && (!material || materialUsed));
-      if (refineNoUpgradeSettled(settleGate, confirmedNoUpgrade, net) ||
-          (expired && previouslyConfirmed && confirmedNoUpgrade && net.inFlight === 0)) return { kind: 'failed', b };
-      previouslyConfirmed = confirmedNoUpgrade;
-      return null;
-    }, { root, timeout: 8000 });
-  }
-
-  async function runHybridRefine(modeType) {
-    if (refBusy) return;
-    refStop = false; refStopReason = null;
-    const setStatus = (msg) => { if (!refPanel?.isConnected) refreshRefinePanel(); const el = refPanel?.querySelector('[data-ref-status]'); if (el) el.textContent = msg; };
-    let b, characterId;
-    try {
-      b = readBackpackContext(true);
-      if (!b) return;
-      characterId = refineActor(b);
-    } catch (error) {
-      if (!(error instanceof FiberTraversalTimeout)) throw error;
-      return setStatus('⚠️ ' + error.message);
-    }
-    if (!characterId) return setStatus('⚠️ 無法確認目前角色 ID，已停止');
-    const session = {
-      characterId, epoch: refineIdentityEpoch, targetUid: null, modern: Boolean(b.modern),
-      items: new Map(b.s.inventory.map((item) => [item.uid, refineItemSignature(item)]))
-    };
-    try { assertRefineSession(session); }
-    catch (error) { setStatus('⚠️ ' + error.message); return; }
-
-    if (!refinePack) {
-      refBusy = true;
-      try { refinePack = await refineAwait(session, loadLootPack()); }
-      catch (e) { setStatus('⚠️ 無法載入精煉資料：' + e.message); return; }
-      finally { refBusy = false; }
-    }
-    b = readFiberForUi(() => readBackpackContext(true));
-    if (b === undefined) return setStatus('⚠️ 介面讀取逾時，請稍後再試');
-    if (!b) return setStatus('⚠️ 背包已關閉');
-
-    const autoWarehouse = refAutoWh && !b.modern;
-    const skillOnly = modeType === 'skill_only';
-    const limitPlus = modeType === 'safe_only' ? 10
-      : skillOnly ? Math.min(refTargetPlus, weaponRefineLevel(b.s)) : refTargetPlus;
-    const canUseSkill = (row) => {
-      const item = refinePack?.items.get(row.st.itemId);
-      return item?.weaponType !== undefined && (row.st.refine ?? 0) < limitPlus;
-    };
-    const initJobs = b.rows.filter((r) => isEligibleEquip(r) && refSelected.has(r.uid) && (!skillOnly || canUseSkill(r)));
-    if (!initJobs.length) return setStatus(skillOnly
-      ? '⚠️ 請勾選低於目標與武器精練技能上限的武器'
-      : '⚠️ 請先在下方清單勾選要精煉的裝備！');
-    const runUids = new Set(initJobs.map((r) => r.uid));
-    const trackedItemIds = new Set(initJobs.map((r) => r.st.itemId));
-
-    const origEquip = { ...(b.s.equipment || {}) };
-    const safeLimits = new Map(), skipped = new Set();
-    let stopReason = null;
-    let changedEquip = false, successCnt = 0, brokenCnt = 0, failedCnt = 0;
-    refBusy = true; refStop = false; refStopReason = null; refreshRefinePanel();
-    refineDiagReset();
-    let stage = 'prepare';
-    refineDiag('run', 'start', { skipConfirm: refSkipConfirm, autoWarehouse });
-
-    try {
-      while (!refStop) {
-        assertRefineSession(session);
-        b = readBackpackContext(true);
-        if (!b) throw Error('已離開背包頁面');
-
-        let pool = b.rows.filter((r) => isEligibleEquip(r) && runUids.has(r.uid) && refSelected.has(r.uid));
-        pool = pool.filter((r) => !skipped.has(r.uid) && (r.st.refine || 0) < limitPlus);
-
-        if (!pool.length && autoWarehouse) {
-          session.targetUid = null;
-          stage = 'withdraw_equipment';
-          const before = new Set(b.s.inventory.map((x) => x.uid));
-          const picked = await tryWithdrawFromWarehouse(trackedItemIds, limitPlus, setStatus, modeType === 'safe_only' ? safeLimits : null, 15, session);
-          assertRefineSession(session);
-          if (picked.length) {
-            const expected = picked.map((x) => `${x.id}:${x.refine}`).sort().join(',');
-            const received = await waitForRefineUi(session, () => {
-              b = readBackpackContext(true);
-              const added = b?.s.inventory.filter(x => !before.has(x.uid) && trackedItemIds.has(x.itemId)) || [];
-              return added.map(x => `${x.itemId}:${x.refine || 0}`).sort().join(',') === expected ? added : null;
-            }, { timeout: 4000 });
-            if (!received) throw Error('領取後背包新增的裝備與本批不符，請確認背包');
-            for (const x of received.filter(item => canRefine(item) && (item.refine || 0) < limitPlus)) {
-              session.items.set(x.uid, refineItemSignature(x));
-              runUids.add(x.uid); refSelected.add(x.uid);
-            }
-            if (!b.rows.some((r) => runUids.has(r.uid) && refSelected.has(r.uid) && isEligibleEquip(r) && (r.st.refine || 0) < limitPlus)) {
-              throw Error('領出的裝備未出現在可精煉清單');
-            }
-            continue;
-          }
-        }
-        if (!pool.length) break;
-
-        if (refMode === 'single_focus') pool.sort((a, b) => (b.st.refine || 0) - (a.st.refine || 0));
-        else pool.sort((a, b) => (a.st.refine || 0) - (b.st.refine || 0));
-
-        const target = pool[0], uid = target.uid, curPlus = target.st.refine || 0;
-        session.targetUid = uid;
-        stage = 'select';
-        b = await refineAwait(session, selectBagItemRow(uid, session));
-        if (!b) throw Error('已離開背包頁面');
-
-        const recipeItem = refinePack?.items?.get(target.st.itemId);
-        const weaponLevel = Math.min(4, Math.max(1, recipeItem?.weaponLevel ?? 1));
-        const steps = recipeItem?.slots?.includes('weapon') ? refinePack?.refine?.weapon?.[weaponLevel] : refinePack?.refine?.armor;
-        const step = steps?.[curPlus];
-        const material = step?.material;
-        const isSafeButton = (t) => /^一鍵精煉到安全值\s*\+\d+/.test(t);
-        let safeBtn = !skillOnly && await readRefineDetail(b.table, uid, isSafeButton, session);
-        const nativeLimit = Number(clean(safeBtn?.textContent).match(/\+(\d+)/)?.[1]);
-        if (modeType === 'safe_only' && nativeLimit > 0) safeLimits.set(target.st.itemId, nativeLimit);
-        let unavailableMaterial = null;
-        if (autoWarehouse && safeBtn?.disabled && curPlus < nativeLimit && (modeType === 'safe_only' || nativeLimit <= limitPlus)) {
-          const cost = safeRefineCost(steps, curPlus, nativeLimit);
-          if (cost && b.s.character.zeny >= cost.zeny &&
-              [...cost.materials].some(([id, count]) => materialCount(b.s.inventory, id) < count)) {
-            unavailableMaterial = await replenishRefineMaterials(session, uid, curPlus, cost.materials, setStatus);
-            b = await refineAwait(session, selectBagItemRow(uid, session));
-            safeBtn = await readRefineDetail(b.table, uid, isSafeButton, session);
-          }
-        }
-        if (safeBtn && !safeBtn.disabled) {
-          const safeTarget = Number(safeBtn.textContent.match(/\+(\d+)/)?.[1]) || 4;
-          if (curPlus < safeTarget && (modeType === 'safe_only' || safeTarget <= refTargetPlus)) {
-            stage = 'safe_refine';
-            setStatus(`⚡ 一鍵安全值：【${target.name}】+${curPlus} ➔ +${safeTarget}...`);
-            assertRefineRun(session, false);
-            await waitForRefineCommandSlot(session);
-            const originalConfirm = page.confirm;
-            let accepted = true;
-            try {
-              page.confirm = (message) => {
-                if (refSkipConfirm) return true;
-                accepted = originalConfirm.call(page, message);
-                return accepted;
-              };
-              if ((assertRefineTarget(session, uid).s.inventory.find((item) => item.uid === uid).refine || 0) !== curPlus) throw Error('精煉值已變動');
-              const liveSafeBtn = findNativeDetailBtn(b.table, uid, t => Number(t.match(/^一鍵精煉到安全值\s*\+(\d+)/)?.[1]) === safeTarget);
-              clickRefineCommand(session, liveSafeBtn, uid);
-            } finally {
-              page.confirm = originalConfirm;
-            }
-            if (!accepted) throw Error('已取消原生安全精煉');
-            const confirmed = await waitForRefineUi(session, () => {
-              const live = assertRefineTarget(session, uid, true);
-              const nowSt = live?.s.inventory.find(x => x.uid === uid);
-              return nowSt && (nowSt.refine || 0) >= safeTarget;
-            }, { root: b.host?.parentElement, timeout: 6000 });
-            if (!confirmed) throw Error(`【${target.name}】安全精煉結果逾時，請確認裝備`);
-            successCnt++;
-            if (modeType === 'safe_only' || safeTarget === refTargetPlus) refSelected.delete(uid);
-            continue;
-          }
-        }
-        if (modeType === 'safe_only') {
-          skipped.add(uid);
-          if (!safeBtn || (safeBtn.disabled && curPlus < nativeLimit)) safeLimits.delete(target.st.itemId);
-          continue;
-        }
-
-        let skillBtn = await readRefineDetail(b.table, uid, isWeaponRefineButton, session);
-        let npcBtn = skillOnly ? null : await readRefineDetail(b.table, uid, isNpcRefineButton, session);
-
-        if (skillOnly && !skillBtn) {
-          changedEquip = true;
-          b = await refineAwait(session, equipItemByUid(uid, session));
-          skillBtn = await readRefineDetail(b.table, uid, isWeaponRefineButton, session);
-        }
-        if (!skillOnly && !skillBtn && !npcBtn) {
-          changedEquip = true;
-          b = await refineAwait(session, equipItemByUid(uid, session));
-          npcBtn = await readRefineDetail(b.table, uid, isNpcRefineButton, session);
-        }
-
-        let activeBtn = skillBtn && !skillBtn.disabled ? skillBtn : npcBtn;
-        if ((!activeBtn || activeBtn.disabled) && autoWarehouse && material && material !== unavailableMaterial &&
-            materialCount(b.s.inventory, material) === 0 &&
-            ((skillBtn && b.s.character.sp >= 5) || (npcBtn && b.s.character.zeny >= step.price))) {
-          stage = 'withdraw_material';
-          unavailableMaterial = await replenishRefineMaterials(session, uid, curPlus, new Map([[material, 1]]), setStatus);
-          b = await refineAwait(session, selectBagItemRow(uid, session));
-          skillBtn = await readRefineDetail(b.table, uid, isWeaponRefineButton, session);
-          npcBtn = skillOnly ? null : await readRefineDetail(b.table, uid, isNpcRefineButton, session);
-          activeBtn = skillBtn && !skillBtn.disabled ? skillBtn : npcBtn;
-        }
-        if (!activeBtn || activeBtn.disabled) throw Error(unavailableMaterial && unavailableMaterial === material
-          ? `【${target.name}】倉庫沒有可領取的精煉材料` : skillOnly
-          ? `【${target.name}】武器精練不可用，請確認技能等級、材料與 SP（至少 5）`
-          : `【${target.name}】精煉按鈕不可用（礦石已用盡、Zeny/SP不足或不在主城）`);
-
-        assertRefineRun(session, false);
-        const useSkill = activeBtn === skillBtn;
-        await waitForRefineCommandSlot(session);
-        b = assertRefineTarget(session, uid);
-        activeBtn = findNativeDetailBtn(b.table, uid, useSkill ? isWeaponRefineButton : isNpcRefineButton);
-        const beforeMatQty = material ? materialCount(b.s.inventory, material) : 0;
-        const beforeZeny = b.s.character.zeny, beforeSp = b.s.character.sp;
-        stage = 'refine_await';
-        setStatus(`🔨 衝裝中：【${target.name}】+${curPlus} ➔ +${curPlus + 1} (成功:${successCnt} 爆:${brokenCnt})`);
-
-        const commandWatch = useSkill ? { characterId: session.characterId, uid, pending: 0, settled: 0, status: 0 } : null;
-        let result;
-        refineCommandWatch = commandWatch;
-        try {
-          const origConfirm = page.confirm;
-          let userAccepted = true;
-          const settleGate = { since: pageNet.settled, candidate: null };
-          try {
-            page.confirm = (msg) => {
-              if (refSkipConfirm || /成功率 100%|一定成功/.test(String(msg))) return true;
-              userAccepted = origConfirm.call(page, msg);
-              return userAccepted;
-            };
-            if ((assertRefineTarget(session, uid).s.inventory.find((item) => item.uid === uid).refine || 0) !== curPlus) throw Error('精煉值已變動');
-            clickRefineCommand(session, activeBtn, uid);
-          } finally {
-            page.confirm = origConfirm;
-          }
-          if (!userAccepted) throw Error('玩家手動取消精煉');
-
-          result = await waitForRefineResult(session, uid, {
-            root: b.host?.parentElement, curPlus, material, beforeMatQty, beforeZeny, beforeSp,
-            useSkill, settleGate, commandWatch
-          });
-        } finally {
-          refineCommandWatch = null;
-        }
-        if (!result) throw Error('精煉結果不明，請核對裝備與消耗');
-        b = result.b;
-        if (result.kind === 'success') {
-          successCnt++;
-          if (result.nowSt.refine >= limitPlus) {
-            refSelected.delete(uid);
-            if (autoWarehouse && result.nowSt.refine >= refTargetPlus && !refStop && !document.hidden) {
-              stage = 'store';
-                const stBtn = await readRefineDetail(b.table, uid, (t) => /^存入倉庫|^存倉$/.test(t), session);
-              if (stBtn && !stBtn.disabled) {
-                await waitForRefineCommandSlot(session);
-                clickRefineCommand(session, findNativeDetailBtn(b.table, uid, t => /^存入倉庫|^存倉$/.test(t)), uid);
-                const stored = await waitForRefineUi(session, () => {
-                  const live = assertRefineTarget(session, uid, true);
-                  return live && !live.s.inventory.some(x => x.uid === uid);
-                }, { root: b.host?.parentElement, timeout: 4000 });
-                if (!stored) throw Error('存倉結果不明，請核對裝備');
-              }
-            }
-          }
-        } else {
-          refSelected.delete(uid);
-          if (result.kind === 'broken') brokenCnt++;
-          else {
-            failedCnt++;
-            skipped.add(uid);
-            setStatus(`⚠️ 【${target.name}】已確認消耗，精煉未升階，繼續下一件`);
-          }
-        }
-        // A committed result (or the settled failure confirmation) is the boundary before the next item.
-
-      }
-      if (refStop) throw Error('已中止精煉');
-      setStatus(`🎉 精煉完成！累計成功升階 ${successCnt} 次，損壞 ${brokenCnt} 件，未升階 ${failedCnt} 件，略過 ${skipped.size - failedCnt} 件。`);
-      alertUser('🎉 背包精煉完成', `成功 ${successCnt} 次 / 損壞 ${brokenCnt} 件 / 未升階 ${failedCnt} 件`, false);
-    } catch (e) {
-      refineDiag('stop', stage, { hidden: document.hidden, manual: refStop, reason: e?.status ? `HTTP ${e.status}` : String(e?.message) });
-      stopReason = `🛑 已停止：${e.message} (成功:${successCnt} 爆:${brokenCnt})`;
-      setStatus(stopReason);
-    } finally {
-      if (changedEquip) {
-        session.targetUid = null;
-        session.restoring = true;
-        const restoreOrder = [origEquip.weapon, ...Object.values(origEquip)];
-        const failed = [];
-        for (const uid of new Set(restoreOrder.filter(Boolean))) {
-          try {
-            assertRefineSession(session, true);
-            b = readBackpackContext(true);
-            if (b?.s.inventory.some((x) => x.uid === uid) && !Object.values(b.s.equipment || {}).includes(uid)) {
-              await refineAwait(session, equipItemByUid(uid, session));
-            }
-          } catch {
-            failed.push(uid);
-            if (session.epoch !== refineIdentityEpoch ||
-                readFiberForUi(() => refineActor(readBackpackContext(true))) !== session.characterId) break;
-          }
-        }
-        if (failed.length) setStatus([stopReason, '⚠️ 有裝備未能穿回，請檢查人物裝備欄'].filter(Boolean).join('｜'));
-      }
-      refBusy = false;
-      refreshRefinePanel();
-    }
-  }
-
-  function syncRefineSettings(container) {
-    if (!container) return;
-    const confirm = container.querySelector('[data-roi-ref-confirm]');
-    const warehouse = container.querySelector('[data-roi-ref-warehouse]');
-    const batch = container.querySelector('[data-roi-ref-batch]');
-    confirm.checked = refSkipConfirm;
-    const manualWarehouse = Boolean(refPanel?.hasAttribute('data-roi-ref-modern'));
-    warehouse.checked = refAutoWh && !manualWarehouse;
-    const warehouseHint = manualWarehouse ? '遊戲測試版介面請手動領料與存倉' : '';
-    warehouse.title = batch.title = warehouseHint;
-    if (batch !== document.activeElement) batch.value = refMaterialBatch;
-    confirm.disabled = refBusy;
-    warehouse.disabled = batch.disabled = refBusy || manualWarehouse;
-  }
-
-  function bindRefineSettings(container, status) {
-    const confirm = container.querySelector('[data-roi-ref-confirm]');
-    const warehouse = container.querySelector('[data-roi-ref-warehouse]');
-    const batch = container.querySelector('[data-roi-ref-batch]');
-    confirm.onchange = () => {
-      if (!refBusy) refSkipConfirm = confirm.checked;
-      syncRefineSettings(refPanel);
-      syncRefineSettings(document.getElementById('pane-cfg'));
-    };
-    warehouse.onchange = () => {
-      if (!refBusy) refAutoWh = warehouse.checked;
-      syncRefineSettings(refPanel);
-      syncRefineSettings(document.getElementById('pane-cfg'));
-    };
-    batch.onchange = () => {
-      status.textContent = '';
-      try {
-        if (!refBusy) {
-          const value = validateMaterialBatch(Number(batch.value));
-          GM_setValue('roi-refine-material-batch-v1', value);
-          refMaterialBatch = value;
-        }
-      } catch (error) {
-        status.textContent = error.message;
-      } finally {
-        batch.value = refMaterialBatch;
-        syncRefineSettings(refPanel);
-        syncRefineSettings(document.getElementById('pane-cfg'));
-      }
-    };
-  }
-
-  function refreshRefinePanel() {
-    syncRefineSettings(document.getElementById('pane-cfg'));
-    const b = readFiberForUi(() => readBackpackContext());
-    if (b === undefined) return;
-    if (!b) {
-      if (refBusy) stopRefine('left_backpack');
-      refPanel?.remove(); refPanel = null; return;
-    }
-    if (refPanel?.isConnected && refPanel.parentElement !== b.host) refPanel.remove();
-    if (!refPanel?.isConnected) {
-      refPanel = document.createElement('div');
-      refPanel.dataset.roiRefineHelper = '';
-      refPanel.toggleAttribute('data-roi-ref-modern', Boolean(b.modern));
-      refPanel.className = 'xp-sunken p-2';
-      refPanel.style.cssText = 'display:grid;gap:6px;margin-bottom:8px;border-left:3px solid #f59e0b;background:var(--roi-panel);border-radius:6px;font-size:12px;box-shadow:0 4px 12px rgba(0,0,0,0.35);';
-      refPanel.innerHTML = `
-        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-          <button type="button" class="xp-btn small" id="ref-toggle" style="font-weight:bold;color:var(--roi-warning);">🔨 展開精煉清單</button>
-          <button type="button" class="xp-btn small" id="ref-sel-all">全選本頁裝備</button>
-          <button type="button" class="xp-btn small" id="ref-sel-clr">取消全選</button>
-          <label style="color:var(--roi-info);">模式：<select id="ref-mode" class="xp-input">
-            <option value="round_robin">🔄 輪流齊頭衝 (+1輪流)</option>
-            <option value="single_focus">🎯 單件直衝到底</option>
-          </select></label>
-          <label style="color:var(--roi-warning);font-weight:bold;">目標 +<input type="number" id="ref-target" class="xp-input" value="${refTargetPlus}" min="1" max="10" style="width:48px;"></label>
-          <button type="button" class="xp-btn small" id="ref-run-safe" style="background:linear-gradient(135deg,#0369a1,#075581);color:#fff;border:none;">🛡️ 所選衝到安全值</button>
-          <button type="button" class="xp-btn small" id="ref-run-target" style="background:linear-gradient(135deg,#a34f05,#854009);color:#fff;font-weight:bold;border:none;">🚀 啟動衝到目標 +N</button>
-          <button type="button" class="xp-btn small" id="ref-run-skill" hidden>神工匠武器精練</button>
-          <button type="button" class="xp-btn small" id="ref-stop" style="background:#dc2626;color:#fff;display:none;border:none;">⏹ 停止</button>
-        </div>
-        <div style="display:flex;gap:12px;flex-wrap:wrap;">
-          <label><input type="checkbox" data-roi-ref-confirm> 精煉時略過確認窗</label>
-          <label><input type="checkbox" data-roi-ref-warehouse> 自動領料及存倉</label>
-          <label>每次領料 <input type="number" data-roi-ref-batch class="xp-input" min="1" max="1000" step="1" style="width:64px;"> 個</label>
-          <label title="測試版：只記錄最近 30 筆去識別化事件"><input type="checkbox" data-roi-ref-diag> 記錄精煉診斷</label>
-          <button type="button" class="xp-btn small" data-roi-ref-diag-copy hidden>複製診斷紀錄</button>
-        </div>
-        <span data-roi-ref-settings-status role="status" style="color:var(--roi-warning);"></span>
-        <div data-ref-categories role="group" aria-label="精煉裝備分類" style="display:none;gap:6px;flex-wrap:wrap;"></div>
-        <div data-ref-list style="display:none;max-height:210px;overflow:auto;gap:4px;padding:6px;background:var(--roi-inset);border-radius:6px;border:1px solid var(--roi-edge);"></div>
-        <div data-ref-status style="font-size:11.5px;color:var(--roi-success);">💡 支援 Ctrl / ⌘ 點擊勾選全部同名裝備；安全值後神工匠用技能，一般職業自動穿戴找忽克連並在結束後穿回原裝。</div>
-      `;
-      b.host.insertBefore(refPanel, b.anchor ?? b.table.closest('.xp-sunken') ?? b.table);
-      if (b.modern) refPanel.insertBefore(element('small', '遊戲測試版介面請先手動領料，完成後也可手動存倉。', 'color:var(--roi-muted)'), refPanel.querySelector('[data-ref-list]'));
-      bindRefineSettings(refPanel, refPanel.querySelector('[data-roi-ref-settings-status]'));
-
-      const panel = refPanel;
-      const loadRefineData = async () => {
-        if (refinePack) return;
-        const status = panel.querySelector('[data-ref-status]');
-        status.textContent = '正在讀取遊戲精煉資料…';
-        try {
-          const pack = await loadLootPack();
-          if (!pack.refine) throw Error('找不到精煉規則');
-          refinePack = pack;
-          status.textContent = '支援 Ctrl / ⌘ 點擊勾選全部同名裝備。';
-          refreshRefinePanel();
-        } catch {
-          status.textContent = '無法讀取遊戲精煉資料，請重新展開清單重試。';
-        }
-      };
-      void loadRefineData();
-      refPanel.querySelector('#ref-toggle').onclick = () => {
-        refOpen = !refOpen;
-        if (refOpen) void loadRefineData();
-        refreshRefinePanel();
-      };
-      const categories = refPanel.querySelector('[data-ref-categories]');
-      for (const [category, label] of Object.entries(refineCategories)) {
-        const button = element('button', label, '');
-        button.type = 'button';
-        button.className = 'xp-btn small';
-        button.dataset.refCategory = category;
-        button.onclick = () => { refCategory = category; refreshRefinePanel(); };
-        categories.append(button);
-      }
-      refPanel.querySelector('#ref-sel-all').onclick = () => {
-        if (refBusy) return;
-        const backpack = readFiberForUi(() => readBackpackContext(true));
-        if (backpack === undefined) return;
-        if (backpack) refineRowsForPage(backpack.rows).forEach((r) => refSelected.add(r.uid));
-        refOpen = true;
-        refreshRefinePanel();
-      };
-      refPanel.querySelector('#ref-sel-clr').onclick = () => { if (!refBusy) { refSelected.clear(); refreshRefinePanel(); } };
-      refPanel.querySelector('#ref-mode').value = refMode;
-      refPanel.querySelector('#ref-mode').onchange = (e) => { refMode = e.target.value; };
-      refPanel.querySelector('#ref-target').onchange = (e) => { refTargetPlus = Math.min(10, Math.max(1, parseInt(e.target.value, 10) || 6)); e.target.value = refTargetPlus; };
-      refPanel.querySelector('#ref-run-safe').onclick = () => runHybridRefine('safe_only');
-      refPanel.querySelector('#ref-run-target').onclick = () => runHybridRefine('to_target');
-      refPanel.querySelector('#ref-run-skill').onclick = () => runHybridRefine('skill_only');
-      refPanel.querySelector('#ref-stop').onclick = () => stopRefine('manual');
-      const diagBox = refPanel.querySelector('[data-roi-ref-diag]'), diagCopy = refPanel.querySelector('[data-roi-ref-diag-copy]');
-      diagBox.onchange = () => {
-        try { if (diagBox.checked) localStorage.setItem('roi-refine-diag', '1'); else localStorage.removeItem('roi-refine-diag'); } catch {}
-        refreshRefinePanel();
-      };
-      diagCopy.onclick = async () => {
-        const text = refineDiagSummary();
-        const status = refPanel.querySelector('[data-ref-status]');
-        try { await navigator.clipboard.writeText(text); status.textContent = '已複製精煉診斷紀錄（不含玩家名稱與角色識別碼）。'; }
-        catch { page.prompt('請複製診斷紀錄', text); }
-      };
-    }
-
-    if (refinePack && refSelected.size) {
-      const eligible = new Set(b.s.inventory.filter(canRefine).map((stack) => stack.uid));
-      for (const uid of refSelected) if (!eligible.has(uid)) refSelected.delete(uid);
-    }
-    refPanel.querySelector('#ref-toggle').textContent =
-      `${refOpen ? '🔼 收合精煉清單' : '🔨 展開精煉清單'} (共選 ${refSelected.size} 件)`;
-    for (const el of refPanel.querySelectorAll('#ref-mode,#ref-target')) el.disabled = refBusy;
-    syncRefineSettings(refPanel);
-    const diagOn = refineDiagEnabled();
-    refPanel.querySelector('[data-roi-ref-diag]').checked = diagOn;
-    refPanel.querySelector('[data-roi-ref-diag-copy]').hidden = !diagOn || !refineDiagLog.length;
-    const skillButton = refPanel.querySelector('#ref-run-skill');
-    const skillLevel = weaponRefineLevel(b.s);
-    skillButton.hidden = skillLevel <= 0;
-    skillButton.disabled = refBusy || !refinePack;
-    skillButton.title = `使用武器精練技能，至多 +${skillLevel}`;
-    refPanel.querySelector('#ref-stop').style.display = refBusy ? 'inline-block' : 'none';
-    const listEl = refPanel.querySelector('[data-ref-list]');
-    listEl.style.display = refOpen ? 'grid' : 'none';
-    refPanel.querySelector('[data-ref-categories]').style.display = refOpen ? 'flex' : 'none';
-    if (!refOpen) return;
-
-    const available = new Set(b.rows.filter(isEligibleEquip).map((row) => refineCategory(refinePack.items.get(row.st.itemId))));
-    if (!available.has(refCategory)) refCategory = 'all';
-    for (const button of refPanel.querySelectorAll('[data-ref-category]')) {
-      button.hidden = button.dataset.refCategory !== 'all' && !available.has(button.dataset.refCategory);
-      const active = button.dataset.refCategory === refCategory;
-      button.setAttribute('aria-pressed', String(active));
-      button.style.color = active ? 'var(--roi-warning)' : '';
-      button.style.borderColor = active ? 'var(--roi-warning)' : '';
-    }
-    const eqRows = refineRowsForPage(b.rows);
-    const sig = JSON.stringify([!!refinePack, refCategory, refBusy, [...refSelected], eqRows.map((r) => [r.uid, r.st.refine])]);
-    if (listEl.dataset.sig === sig) return;
-    listEl.dataset.sig = sig;
-    listEl.replaceChildren();
-    if (refinePack && !eqRows.length) listEl.append(element('span', '沒有可精煉的裝備', 'color:var(--roi-muted)'));
-    eqRows.forEach((r) => {
-      const lbl = document.createElement('label');
-      lbl.style.cssText = 'display:flex;align-items:center;gap:6px;padding:3px 6px;cursor:pointer;border-bottom:1px dashed var(--roi-edge);';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox'; cb.disabled = refBusy; cb.checked = refSelected.has(r.uid);
-      cb.onclick = (e) => {
-        const next = cb.checked;
-        const targets = (e.ctrlKey || e.metaKey) ? eqRows.filter((x) => x.st.itemId === r.st.itemId) : [r];
-        targets.forEach((x) => (next ? refSelected.add(x.uid) : refSelected.delete(x.uid)));
-        refreshRefinePanel();
-      };
-      const slots = SLOTS_MAP.get(r.st.itemId) || 0;
-      const img = element('img');
-      img.src = `/client/item/${r.st.itemId}.png`; img.width = img.height = 20;
-      const name = element('span', `+${r.st.refine || 0} ${r.name}${slots ? ` [${slots}]` : ''} `, `color:${r.st.refine ? 'var(--roi-info)' : 'var(--roi-text)'}`);
-      applyRefineLevelColor(name, r.st.refine || 0);
-      name.append(element('small', `(${SUB_LABELS[r.sub] || r.cat})`, 'color:var(--roi-muted)'));
-      lbl.append(img, name);
-      lbl.prepend(cb);
-      listEl.appendChild(lbl);
-    });
-  }
-
   let mktView = false, mktAuto15s = false, mktAutoTimer = null;
   let mktListings = [], mktCrossMap = new Map(), mktPrevPrices = new Map(), mktKeyMap = new Map(), mktFilter = 'all', mktSub = 'all';
   let mktFavs = new Set(readValidatedSetting('roi-favorites-v1', validateFavorites, []));
@@ -4458,7 +3402,7 @@
 
   const tooltip = document.createElement('div');
   tooltip.id = 'roi-item-hover-tooltip';
-  tooltip.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;display:none;width:320px;box-sizing:border-box;max-width:calc(100vw - 12px);max-height:calc(100vh - 12px);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;background:var(--roi-surface);color:var(--roi-text);border:1.5px solid #38bdf8;border-radius:10px;padding:11px 13px;box-shadow:0 12px 28px var(--roi-shadow);font-size:12px;line-height:1.45;contain:layout style;will-change:transform;';
+  tooltip.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;display:none;width:320px;box-sizing:border-box;max-width:calc(100vw - 12px);max-height:calc(100vh - 12px);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;background:var(--roi-surface);color:var(--roi-text);border:1px solid var(--roi-frame);border-radius:var(--roi-radius);padding:11px 13px;box-shadow:0 12px 28px var(--roi-shadow);font-size:12px;line-height:1.45;contain:layout style;will-change:transform;';
   document.body.appendChild(tooltip);
   let hoverPoint = null;
   let tooltipVisible = false;
@@ -4721,11 +3665,11 @@
   mktPanel.innerHTML = `
     <legend class="legend" id="roi-mkt-leg">🏪 攤位分類檢視 </legend>
     <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;">
-      <button type="button" id="roi-mkt-auto" class="xp-btn small" style="background:linear-gradient(135deg,#16763a,#136039);color:#fff;font-weight:bold;border:none;">▶️ 啟動 15s 自動整理</button>
+      <button type="button" id="roi-mkt-auto" class="roi-btn roi-btn-ok">▶️ 啟動 15s 自動整理</button>
       <input type="text" id="roi-mkt-q" class="xp-input" placeholder="篩選商品/插卡 (或跨城補查字)..." style="min-width:175px;">
       <select id="roi-mkt-sort" class="xp-input"><option value="asc">價低➔高</option><option value="desc">價高➔低</option><option value="name">名稱</option></select>
       <label><input type="checkbox" id="roi-mkt-min" checked> 同規格最低</label>
-      <button type="button" id="roi-mkt-cross" class="xp-btn small" style="background:linear-gradient(135deg,#0369a1,#075581);color:#fff;font-weight:bold;border:none;">🛰️ 立即跨城補查</button>
+      <button type="button" id="roi-mkt-cross" class="roi-btn roi-btn-primary">🛰️ 立即跨城補查</button>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:6px;">
       <div id="roi-mkt-tabs" style="display:flex;flex-wrap:wrap;gap:4px;"></div>
@@ -4883,7 +3827,7 @@
     ++mktAutoGeneration;
     mktAuto15s = true;
     mktAutoBtn.textContent = '⏹ 停止 15s 自動整理';
-    mktAutoBtn.style.background = '#dc2626';
+    mktAutoBtn.className = 'roi-btn roi-btn-danger';
     clearInterval(mktAutoTimer);
     void mktAutoTick();
     mktAutoTimer = setInterval(() => { void mktAutoTick(); }, TIMING.marketRefresh);
@@ -4901,7 +3845,7 @@
     crossBusy = false;
     ++crossRequest;
     mktAutoBtn.textContent = '▶️ 啟動 15s 自動整理';
-    mktAutoBtn.style.background = 'linear-gradient(135deg,#16763a,#136039)';
+    mktAutoBtn.className = 'roi-btn roi-btn-ok';
     if (reason && mktPanel.querySelector('#roi-mkt-status')) mktPanel.querySelector('#roi-mkt-status').textContent = `🔴 ${reason}`;
   }
   mktAutoBtn.onclick = () => (mktAuto15s ? stopMktAuto('已手動停止 15s 自動整理') : startMktAuto());
@@ -4989,7 +3933,7 @@
     pool.forEach((r) => { counts[r.cat] = (counts[r.cat] || 0) + 1; if (r.cat === mktFilter) subCounts[r.sub] = (subCounts[r.sub] || 0) + 1; });
     [...mktTabsBox.children].forEach((b) => {
       const cid = b.dataset.cid; b.textContent = `${CAT_TABS[cid]} (${counts[cid] || 0})`;
-      b.style.outline = mktFilter === cid ? '2px solid #38bdf8' : '';
+      b.style.outline = mktFilter === cid ? '2px solid var(--roi-info)' : '';
     });
     const opts = CAT_SUBS[mktFilter];
     const isDetail = Boolean(opts);
@@ -5304,7 +4248,6 @@
     auto.checked = mktAuto15s;
     auto.disabled = !mktAuto15s && (!mktPanel.isConnected || mktPanel.hidden);
     pane.querySelector('#c-market-min').checked = mktPanel.querySelector('#roi-mkt-min').checked;
-    syncRefineSettings(pane);
   }
 
   const hudSkillControls = 'button[aria-label$=" +1"], [role="region"][aria-label="技能點預覽"], [role="region"][aria-label="屬性點預覽"]';
@@ -5328,32 +4271,67 @@
     const st = document.querySelector('style[data-roi-style]') || document.createElement('style');
     st.dataset.roiStyle = '';
     st.textContent = `
-      /* 直接繼承遊戲的主題色，切換介面或夜間模式時由 CSS 更新。 */
+      /* 直接繼承遊戲的主題色，切換介面或夜間模式時由 CSS 自動跟隨。 */
       :root {
-        --roi-surface:var(--face,#fff); --roi-panel:var(--face-2,#f4f6fb);
-        --roi-inset:var(--face,#fff); --roi-selected:var(--select-soft,#d3e0fb);
-        --roi-edge:var(--edge-mid,#b4c0da); --roi-frame:var(--win-border,#7d8fbc);
+        --roi-surface:var(--face,#f8fafc); --roi-panel:var(--face-2,#eef2f7);
+        --roi-inset:color-mix(in srgb,var(--roi-surface) 74%,var(--roi-panel));
+        --roi-selected:var(--select-soft,#d3e0fb);
+        --roi-hover:color-mix(in srgb,var(--roi-selected) 52%,var(--roi-panel));
+        --roi-edge:var(--edge-mid,#b4c0da);
+        --roi-edge-soft:color-mix(in srgb,var(--roi-edge) 55%,transparent);
+        --roi-frame:var(--win-border,#7d8fbc);
         --roi-title:var(--title-2,#dbe4f5); --roi-title-text:var(--title-text,#1d2d5a);
-        --roi-text:var(--text,#1b1b1b); --roi-muted:#4b5563;
+        --roi-text:var(--text,#1b1b1b);
+        --roi-muted:color-mix(in srgb,var(--roi-text) 62%,var(--roi-surface));
         --roi-info:#165587; --roi-warning:#854009; --roi-success:#136039;
-        --roi-danger:#a5222d; --roi-damage:#9d2664; --roi-shadow:rgba(0,0,0,.28);
+        --roi-danger:#a5222d; --roi-damage:#9d2664; --roi-shadow:rgba(15,23,42,.18);
+        --roi-info-soft:color-mix(in srgb,var(--roi-info) 13%,var(--roi-surface));
+        --roi-warn-soft:color-mix(in srgb,var(--roi-warning) 14%,var(--roi-surface));
+        --roi-ok-soft:color-mix(in srgb,var(--roi-success) 13%,var(--roi-surface));
+        --roi-danger-soft:color-mix(in srgb,var(--roi-danger) 13%,var(--roi-surface));
+        --roi-btn-bg:color-mix(in srgb,var(--roi-panel) 84%,var(--roi-selected));
+        --roi-btn-primary:var(--roi-title); --roi-btn-primary-text:var(--roi-title-text);
+        --roi-radius:10px; --roi-radius-sm:6px;
         --roi-scheme:light; --roi-ref-glow:none;
         --roi-ref-4:#1e568f; --roi-ref-5:#136039; --roi-ref-6:#4d6318;
         --roi-ref-7:#7a5200; --roi-ref-8:#934307; --roi-ref-9:#a5222d; --roi-ref-10:#9b1740;
       }
-      html.night {
-        --roi-surface:var(--face,#1e222b); --roi-panel:var(--face-2,#252a35);
-        --roi-inset:var(--face,#151923); --roi-selected:var(--select-soft,#2f3d63);
-        --roi-edge:var(--edge-mid,#444d63); --roi-frame:var(--win-border,#4a5570);
-        --roi-title:var(--title-2,#2b3244); --roi-title-text:var(--title-text,#d6def2);
-        --roi-text:var(--text,#dde2ec); --roi-muted:#b0bccf;
+      html:is(.night,[data-info-night]) {
+        --roi-surface:var(--face,#1c212c); --roi-panel:var(--face-2,#242a37);
+        --roi-inset:color-mix(in srgb,var(--roi-surface) 78%,#0b0e14);
+        --roi-selected:var(--select-soft,#2f3d63);
+        --roi-hover:color-mix(in srgb,var(--roi-selected) 58%,var(--roi-panel));
+        --roi-edge:var(--edge-mid,#3d465c);
+        --roi-edge-soft:color-mix(in srgb,var(--roi-edge) 58%,transparent);
+        --roi-frame:var(--win-border,#4a5673);
+        --roi-title:var(--title-2,#293145); --roi-title-text:var(--title-text,#dce4f7);
+        --roi-text:var(--text,#e2e8f0);
+        --roi-muted:color-mix(in srgb,var(--roi-text) 64%,var(--roi-surface));
         --roi-info:#93c5fd; --roi-warning:#fde047; --roi-success:#86efac;
-        --roi-danger:#fda4af; --roi-damage:#f9a8d4; --roi-shadow:rgba(0,0,0,.65);
+        --roi-danger:#fda4af; --roi-damage:#f9a8d4; --roi-shadow:rgba(0,0,0,.55);
+        --roi-info-soft:color-mix(in srgb,var(--roi-info) 16%,var(--roi-surface));
+        --roi-warn-soft:color-mix(in srgb,var(--roi-warning) 16%,var(--roi-surface));
+        --roi-ok-soft:color-mix(in srgb,var(--roi-success) 15%,var(--roi-surface));
+        --roi-danger-soft:color-mix(in srgb,var(--roi-danger) 16%,var(--roi-surface));
+        --roi-btn-bg:color-mix(in srgb,var(--roi-panel) 78%,var(--roi-selected));
+        --roi-btn-primary:var(--roi-title); --roi-btn-primary-text:var(--roi-title-text);
         --roi-scheme:dark; --roi-ref-glow:0 0 5px color-mix(in srgb,currentColor 45%,transparent);
         --roi-ref-4:#93c5fd; --roi-ref-5:#6ee7b7; --roi-ref-6:#bef264;
         --roi-ref-7:#fde047; --roi-ref-8:#fdba74; --roi-ref-9:#fda4af; --roi-ref-10:#ff91ad;
       }
       #ro-helper-hud, #roi-helper-mvp-panel, [data-roi-party-move-dialog] { color-scheme:var(--roi-scheme); }
+      .roi-btn { display:inline-flex; align-items:center; justify-content:center; gap:4px; padding:5px 10px; border-radius:var(--roi-radius-sm); border:1px solid var(--roi-edge); background:var(--roi-btn-bg); color:var(--roi-text); font:inherit; font-size:12px; font-weight:600; line-height:1.25; cursor:pointer; transition:background .15s ease, border-color .15s ease, color .15s ease, transform .1s ease; }
+      .roi-btn:hover { background:var(--roi-hover); border-color:var(--roi-frame); }
+      .roi-btn:active { transform:translateY(0.5px); }
+      .roi-btn:disabled { opacity:.55; cursor:not-allowed; }
+      .roi-btn-primary { background:var(--roi-btn-primary); color:var(--roi-btn-primary-text); border-color:var(--roi-frame); }
+      .roi-btn-primary:hover { background:color-mix(in srgb,var(--roi-btn-primary) 82%,var(--roi-selected)); }
+      .roi-btn-warn { background:var(--roi-warn-soft); color:var(--roi-warning); border-color:color-mix(in srgb,var(--roi-warning) 45%,var(--roi-edge)); }
+      .roi-btn-warn:hover { background:color-mix(in srgb,var(--roi-warning) 22%,var(--roi-surface)); }
+      .roi-btn-ok { background:var(--roi-ok-soft); color:var(--roi-success); border-color:color-mix(in srgb,var(--roi-success) 45%,var(--roi-edge)); }
+      .roi-btn-ok:hover { background:color-mix(in srgb,var(--roi-success) 22%,var(--roi-surface)); }
+      .roi-btn-danger { background:var(--roi-danger-soft); color:var(--roi-danger); border-color:color-mix(in srgb,var(--roi-danger) 45%,var(--roi-edge)); }
+      .roi-btn-danger:hover { background:color-mix(in srgb,var(--roi-danger) 22%,var(--roi-surface)); }
       [data-roi-browse-hidden], [data-roi-native-fold] { display: none !important; }
       table[data-roi-town-results] { display: block; overflow: auto; }
       table[data-roi-town-results] > :is(thead, tbody) > tr > :first-child:not([colspan]) { width: 100%; }
@@ -5366,13 +4344,13 @@
       [data-roi-wh-custom-tabs] > button:not([data-roi-wh-custom-tab])[aria-selected="true"] { background:var(--face-2) !important; font-weight:normal !important; }
       [data-roi-wh-custom-tab][aria-selected="true"] { background:var(--tab-on,#d4d0c8); font-weight:bold; }
       @keyframes roi-stop-pulse { to { outline-offset:4px; outline-color:transparent; } }
-      #ro-fab.roi-stop-alert { outline:3px solid #ef4444; animation:roi-stop-pulse 1.2s ease-out infinite; }
+      #ro-fab.roi-stop-alert { outline:3px solid var(--roi-danger); animation:roi-stop-pulse 1.2s ease-out infinite; }
       @media (prefers-reduced-motion:reduce) { #ro-fab.roi-stop-alert { animation:none; } }
       [data-roi-wh-pin], [data-roi-wh-pin-search] { flex:none; inline-size:16px; padding:0; border:0; background:transparent; color:inherit; line-height:1; cursor:pointer; }
       [data-roi-wh-pin][aria-pressed="true"] { color:var(--roi-warning); }
       html:not([data-roi-money-off]) .roi-mc-text { color: var(--roi-mc) !important; font-weight: bold !important; font-variant-numeric: tabular-nums; }
       html:not([data-roi-money-off]):is(.night,[data-info-night]) .roi-mc-text { color: var(--roi-mn) !important; -webkit-text-fill-color: currentColor !important; }
-      .roi-mkt-row:hover { background:rgba(56,189,248,0.12) !important; }
+      .roi-mkt-row:hover { background:var(--roi-info-soft) !important; }
       table.roi-market-table { width:100% !important; table-layout:fixed !important; }
       table.roi-market-table tr > [data-roi-market-col] { box-sizing:border-box !important; }
       table.roi-market-table tr > [data-roi-market-col="item"] { width:auto !important; }
@@ -5389,9 +4367,9 @@
         table.roi-market-table tr > [data-roi-market-col="input-stock"] { width:110px !important; }
         table.roi-market-table tr > [data-roi-market-col^="input"] input[type="number"] { width:52px !important; }
       }
-      li[data-roi-wh-locked] { background:linear-gradient(90deg,rgba(245,158,11,0.22),transparent 85%)!important; border-left:3px solid #f59e0b!important; padding-left:4px!important; }
-      button[data-roi-wh-badge="lock"] { background:var(--roi-panel)!important; color:var(--roi-warning)!important; border:1px solid #f59e0b!important; border-radius:4px!important; padding:0 5px!important; margin:0 4px!important; font-size:11px!important; font-weight:bold!important; cursor:pointer!important; }
-      button[data-roi-wh-badge="unlock"] { background:transparent!important; color:var(--roi-muted)!important; border:1px dashed #475569!important; border-radius:4px!important; padding:0 4px!important; margin:0 4px!important; font-size:11px!important; opacity:0.6; cursor:pointer!important; }
+      li[data-roi-wh-locked] { background:linear-gradient(90deg,var(--roi-warn-soft),transparent 85%)!important; border-left-width:3px!important; border-left-style:solid!important; border-left-color:var(--roi-warning)!important; padding-left:4px!important; }
+      button[data-roi-wh-badge="lock"] { background:var(--roi-warn-soft)!important; color:var(--roi-warning)!important; border:1px solid color-mix(in srgb,var(--roi-warning) 55%,var(--roi-edge))!important; border-radius:4px!important; padding:0 5px!important; margin:0 4px!important; font-size:11px!important; font-weight:bold!important; cursor:pointer!important; }
+      button[data-roi-wh-badge="unlock"] { background:transparent!important; color:var(--roi-muted)!important; border:1px dashed var(--roi-edge)!important; border-radius:4px!important; padding:0 4px!important; margin:0 4px!important; font-size:11px!important; opacity:0.65; cursor:pointer!important; }
       [data-ro-ref-tier="4"]  { color: var(--roi-ref-4) !important; font-weight: 600 !important; }
       [data-ro-ref-tier="5"]  { color: var(--roi-ref-5) !important; font-weight: 600 !important; }
       [data-ro-ref-tier="6"]  { color: var(--roi-ref-6) !important; font-weight: 700 !important; }
@@ -5403,30 +4381,45 @@
       #ro-helper-hud[data-roi-hud-yield] { pointer-events:none; }
       #ro-helper-hud[data-roi-hud-yield] > #ro-hud-card { visibility:hidden; pointer-events:none; }
       #ro-helper-hud[data-roi-hud-yield] > #ro-fab { display:flex !important; position:fixed; left:var(--roi-hud-yield-x); top:var(--roi-hud-yield-y); pointer-events:auto; cursor:pointer !important; }
-      #ro-hud-card { background:var(--roi-surface); backdrop-filter:blur(12px); color:var(--roi-text); border:1.5px solid var(--roi-frame); border-radius:12px; box-sizing:border-box; width:min(365px,calc(100vw - 8px)); max-height:calc(100vh - 8px); max-height:calc(100dvh - 8px); box-shadow:0 16px 40px var(--roi-shadow); font-size:12px; overflow:auto; }
-      #ro-drag { position:sticky; top:0; z-index:1; }
-      .ro-tab { flex:1; text-align:center; padding:8px 2px; cursor:pointer; color:var(--roi-muted); font-weight:bold; font-size:11px; border-bottom:2px solid transparent; transition:all 0.15s; }
-      .ro-tab:hover { color:var(--roi-text); background:var(--roi-panel); }
-      .ro-tab.active { color:var(--roi-warning); border-bottom-color:var(--roi-warning); background:var(--roi-selected); }
-      .ro-pane { display:none; padding:10px 12px; max-height:410px; overflow-y:auto; touch-action:pan-y; }
+      #ro-hud-card { background:var(--roi-surface); backdrop-filter:blur(10px); color:var(--roi-text); border:1px solid var(--roi-frame); border-radius:var(--roi-radius); box-sizing:border-box; width:min(360px,calc(100vw - 8px)); max-height:calc(100vh - 8px); max-height:calc(100dvh - 8px); box-shadow:0 12px 32px var(--roi-shadow); font-size:12px; line-height:1.45; overflow:auto; }
+      #ro-drag { position:sticky; top:0; z-index:1; display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 11px; background:var(--roi-title); border-bottom:1px solid var(--roi-edge); font-weight:700; font-size:12.5px; letter-spacing:.01em; color:var(--roi-title-text); cursor:move; }
+      #ro-min-btn { background:color-mix(in srgb,var(--roi-title-text) 12%,transparent); color:var(--roi-title-text); border:1px solid color-mix(in srgb,var(--roi-title-text) 22%,transparent); border-radius:var(--roi-radius-sm); padding:2px 8px; cursor:pointer; font-weight:700; line-height:1.2; transition:background .15s ease; }
+      #ro-min-btn:hover { background:color-mix(in srgb,var(--roi-title-text) 22%,transparent); }
+      .ro-tabs { display:flex; gap:2px; padding:4px 6px 0; background:var(--roi-panel); border-bottom:1px solid var(--roi-edge); }
+      .ro-tab { flex:1; text-align:center; padding:6px 4px 7px; cursor:pointer; color:var(--roi-muted); font-weight:600; font-size:11.5px; border-radius:6px 6px 0 0; border-bottom:2px solid transparent; transition:background .15s ease, color .15s ease, border-color .15s ease; white-space:nowrap; }
+      .ro-tab:hover { color:var(--roi-text); background:var(--roi-hover); }
+      .ro-tab.active { color:var(--roi-title-text); border-bottom-color:var(--roi-info); background:var(--roi-surface); font-weight:700; }
+      .ro-pane { display:none; padding:10px 11px 11px; max-height:420px; overflow-y:auto; touch-action:pan-y; scrollbar-width:thin; }
       .ro-pane.active { display:block; }
-      .ro-box { background:var(--roi-panel); border:1px solid var(--roi-edge); border-radius:8px; padding:7px 9px; box-shadow:inset 0 1px 0 rgba(255,255,255,0.04); }
-      #roi-hud-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-bottom:7px; }
+      .ro-box { background:var(--roi-panel); border:1px solid var(--roi-edge-soft); border-radius:8px; padding:8px 10px; }
+      #roi-hud-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-bottom:8px; }
       #roi-hud-metrics[data-columns="one"] { grid-template-columns:minmax(0,1fr); }
       @media (max-width:420px) {
         #roi-hud-metrics[data-columns="auto"] { grid-template-columns:minmax(0,1fr); }
       }
-      #roi-hud-metrics[data-view="compact"] { gap:4px; }
-      #roi-hud-metrics[data-view="compact"] .ro-box { padding:4px 7px; }
+      #roi-hud-metrics[data-view="compact"] { gap:5px; }
+      #roi-hud-metrics[data-view="compact"] .ro-box { padding:5px 8px; }
       #roi-hud-metrics [data-roi-metric] { min-width:0; overflow-wrap:anywhere; }
-      [data-ro-metric-setting], #roi-char-filters { display:flex; align-items:center; gap:5px; }
+      #roi-hud-metrics [data-roi-metric] > div { font-variant-numeric:tabular-nums; }
+      .ro-char-bar { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:0 2px 7px; margin-bottom:8px; border-bottom:1px solid var(--roi-edge-soft); font-size:11.5px; }
+      .ro-char-row { display:flex; justify-content:space-between; align-items:center; gap:8px; background:var(--roi-panel); padding:7px 10px; border:1px solid var(--roi-edge-soft); border-left-width:3px; border-radius:7px; margin-bottom:6px; transition:border-color .15s ease, background .15s ease; }
+      .ro-char-row:hover { background:var(--roi-hover); border-color:var(--roi-edge); }
+      .ro-status-pill { flex:none; padding:2px 7px; border-radius:999px; font-size:11px; font-weight:700; white-space:nowrap; }
+      #pane-lot fieldset.ro-box { margin:0 0 8px; display:grid; gap:6px; }
+      #pane-lot fieldset.ro-box legend { color:var(--roi-title-text); font-weight:700; font-size:11.5px; padding:0 4px; }
+      #pane-lot details { border:1px solid var(--roi-edge-soft); border-radius:6px; background:var(--roi-inset); padding:4px 7px; }
+      #pane-lot details summary { cursor:pointer; font-weight:600; font-size:11.5px; color:var(--roi-text); }
+      #u-mvp-combat { display:grid; gap:3px; font-size:11px; color:var(--roi-info); font-variant-numeric:tabular-nums; }
+      #u-rlist, #u-llist { background:var(--roi-inset); padding:7px 9px; border-radius:7px; border:1px solid var(--roi-edge-soft); font-size:11.5px; scrollbar-width:thin; }
+      [data-ro-metric-setting], #roi-char-filters { display:flex; align-items:center; gap:6px; }
       [data-ro-metric-setting] label { flex:1; min-width:0; }
-      #roi-char-filters { flex-wrap:wrap; margin-bottom:7px; }
+      #roi-char-filters { flex-wrap:wrap; margin-bottom:8px; font-size:11.5px; color:var(--roi-muted); }
       #pane-cfg fieldset { min-inline-size:0; margin:0 0 8px; display:grid; gap:6px; }
-      #pane-cfg legend { color:var(--roi-warning); font-weight:bold; }
-      #pane-cfg label { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
-      #pane-cfg label > input { margin:0 4px 0 0; }
-      #pane-cfg input[type="number"] { width:7em; color:var(--roi-text); background:var(--roi-inset); border:1px solid var(--roi-edge); border-radius:4px; }
+      #pane-cfg legend { color:var(--roi-title-text); font-weight:700; font-size:11.5px; padding:0 4px; }
+      #pane-cfg label { display:flex; align-items:center; flex-wrap:wrap; gap:5px; font-size:11.5px; }
+      #pane-cfg label > input { margin:0 3px 0 0; accent-color:var(--roi-info); }
+      #pane-cfg input[type="number"], #pane-cfg select, #pane-lot select { color:var(--roi-text); background:var(--roi-inset); border:1px solid var(--roi-edge); border-radius:5px; padding:2px 6px; font:inherit; font-size:11.5px; }
+      #pane-cfg input[type="number"] { width:7em; }
     `;
     if (!st.isConnected) document.head.appendChild(st);
     document.documentElement.toggleAttribute('data-roi-money-off', !state.moneyColor);
@@ -5435,13 +4428,13 @@
     const initialMetrics = state[hudMetricPrefKey()];
     const metricKeys = [...new Set([...initialMetrics, ...Object.keys(hudMetricLabels)])];
     hud.innerHTML = `
-      <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:46px;height:46px;border-radius:50%;background:var(--roi-title);border:2px solid var(--roi-frame);color:var(--roi-info);align-items:center;justify-content:center;font-size:21px;cursor:move;box-shadow:0 8px 24px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
+      <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
-        <div id="ro-drag" style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:8px 10px;background:var(--roi-title);border-bottom:1px solid var(--roi-edge);font-weight:bold;color:var(--roi-title-text);cursor:move;" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.14</span>
-          <button id="ro-min-btn" style="background:var(--roi-selected);color:var(--roi-text);border:none;border-radius:5px;padding:2px 8px;cursor:pointer;font-weight:bold;">━</button>
+        <div id="ro-drag" title="按住可拖曳移動視窗">
+          <span style="white-space:nowrap;">⚡ RO Idle v3.5.8.18</span>
+          <button id="ro-min-btn" title="收合視窗">━</button>
         </div>
-        <div style="display:flex;background:var(--roi-inset);border-bottom:1px solid var(--roi-edge);">
+        <div class="ro-tabs">
           <div class="ro-tab active" data-t="tel">📊 效率</div>
           <span data-roi-mvp-slot></span>
           <div class="ro-tab" data-t="chr">👥 分身</div>
@@ -5449,24 +4442,24 @@
           <div class="ro-tab" data-t="cfg">⚙️ 設定</div>
         </div>
         <div class="ro-pane active" id="pane-tel">
-          <div style="display:flex;justify-content:space-between;margin-bottom:7px;font-size:11.5px;">
+          <div class="ro-char-bar">
             <span>角色：<b id="u-name" style="color:var(--roi-info);">讀取中</b></span>
-            <span id="u-time" style="color:var(--roi-success);font-weight:bold;font-variant-numeric:tabular-nums;">⏱️ 00:00</span>
+            <span id="u-time" style="color:var(--roi-success);font-weight:700;font-variant-numeric:tabular-nums;">⏱️ 00:00</span>
           </div>
           <div id="roi-hud-metrics" data-view="${hudLayout.view}" data-columns="${hudLayout.columns}">
             ${metricKeys.map((key) => `<div class="ro-box" data-roi-metric="${key}" ${initialMetrics.includes(key) ? '' : 'hidden'}>
-              <small style="color:var(--roi-muted);" ${key === 'dmg' ? 'title="本角色在監測期間的輸出 ÷ 未暫停秒數，包含待機時間"' : key === 'hitRate' ? 'title="只計已記錄起訖的交戰，從發現怪物到擊倒。搜尋與待機不計。"' : ''}>${hudMetricLabels[key]}</small>
-              <div id="u-${key}" style="font-size:13.5px;font-weight:bold;color:${key === 'dmg' ? 'var(--roi-damage)' : 'var(--roi-info)'};margin-top:2px;">0</div>
+              <small style="color:var(--roi-muted);font-size:11px;" ${key === 'dmg' ? 'title="本角色在監測期間的輸出 ÷ 未暫停秒數，包含待機時間"' : key === 'hitRate' ? 'title="只計已記錄起訖的交戰，從發現怪物到擊倒。搜尋與待機不計。"' : ''}>${hudMetricLabels[key]}</small>
+              <div id="u-${key}" style="font-size:14px;font-weight:700;color:${key === 'dmg' ? 'var(--roi-damage)' : 'var(--roi-info)'};margin-top:2px;">0</div>
             </div>`).join('')}
           </div>
           <div style="display:flex;gap:6px;">
-            <button id="b-pause" style="flex:1;background:linear-gradient(135deg,#a34f05,#854009);color:#fff;border:none;padding:6px;border-radius:6px;cursor:pointer;font-weight:bold;">⏸️ 暫停監測</button>
-            <button id="b-reset" style="flex:1;background:var(--roi-selected);color:var(--roi-text);border:none;padding:6px;border-radius:6px;cursor:pointer;font-weight:bold;">🔄 歸零</button>
+            <button id="b-pause" class="roi-btn roi-btn-warn" style="flex:1;">⏸️ 暫停監測</button>
+            <button id="b-reset" class="roi-btn" style="flex:1;">🔄 歸零</button>
           </div>
         </div>
         <div class="ro-pane" id="pane-chr">
-          <div style="display:flex;justify-content:space-between;margin-bottom:7px;background:var(--roi-inset);padding:7px 10px;border-radius:6px;border:1px solid var(--roi-edge);">
-            <span>💰 帳號總 Zeny：</span><b id="u-tzeny" style="color:var(--roi-warning);">待同步</b>
+          <div class="ro-box" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span style="color:var(--roi-muted);font-weight:600;">💰 帳號總 Zeny</span><b id="u-tzeny" style="color:var(--roi-warning);font-variant-numeric:tabular-nums;">待同步</b>
           </div>
           <div id="roi-char-filters">
             <label><input type="checkbox" data-ro-char-filter="charAttentionOnly"> 只看停止或異常</label>
@@ -5482,8 +4475,8 @@
             <details open><summary>MVP 戰鬥結果</summary><div id="u-mvp-battles" style="max-height:135px;overflow:auto;"></div></details>
             <details open><summary>MVP 掉落與獎勵</summary><div id="u-mvp-loot" style="max-height:135px;overflow:auto;"></div></details>
           </fieldset>
-          <div id="u-rlist" style="background:var(--roi-inset);padding:7px;border-radius:6px;border:1px solid var(--roi-edge);margin-bottom:7px;max-height:75px;overflow:auto;color:var(--roi-warning);font-size:11px;">尚無稀有掉落...</div>
-          <div id="u-llist" style="background:var(--roi-inset);padding:7px;border-radius:6px;border:1px solid var(--roi-edge);max-height:190px;overflow:auto;font-size:11px;">尚無撿取紀錄...</div>
+          <div id="u-rlist" style="margin-bottom:7px;max-height:80px;overflow:auto;color:var(--roi-warning);">尚無稀有掉落...</div>
+          <div id="u-llist" style="max-height:190px;overflow:auto;">尚無撿取紀錄...</div>
         </div>
         <div class="ro-pane" id="pane-cfg">
           <div data-roi-browser-menu hidden style="margin-bottom:8px;"></div>
@@ -5514,11 +4507,6 @@
             <label><input type="checkbox" id="c-price-lock"> 掛牌價自動保護</label>
             <label>保護門檻 <input type="number" id="c-price-threshold" min="1" max="1000000000000" step="1" value="${priceOptions.threshold}"> Zeny</label>
           </fieldset>
-          <fieldset class="ro-box"><legend>精煉</legend>
-            <label><input type="checkbox" id="ref-skip-cfm" data-roi-ref-confirm> 精煉時略過確認窗</label>
-            <label><input type="checkbox" id="ref-auto-wh" data-roi-ref-warehouse> 自動領料及存倉</label>
-            <label>每次領料 <input type="number" id="ref-material-batch" data-roi-ref-batch min="1" max="1000" step="1"> 個</label>
-          </fieldset>
           <fieldset class="ro-box"><legend>攤位</legend>
             <label><input type="checkbox" data-ro-pref="mktUpperFold"> 收折手推車、開攤及紀錄</label>
             <label><input type="checkbox" id="c-market-min"> 只顯示同規格最低價</label>
@@ -5529,12 +4517,12 @@
             <label title="請先開啟該角色的道具與補給"><input type="checkbox" id="c-loot-sync"> 本角隨地圖自動設定戰利品（道具與補給開啟時）</label>
           </fieldset>
           <div id="c-settings-status" role="status" style="color:var(--roi-warning);"></div>
-          <div style="font-weight:bold;color:var(--roi-warning);margin-bottom:4px;">🔒 自訂倉庫貴重保護詞 (由你決定)</div>
-          <textarea id="i-words" rows="2" placeholder="例：布里刊, 亡者遺物, 神之金屬, 鋁" style="width:100%;box-sizing:border-box;background:var(--roi-inset);color:var(--roi-warning);border:1px solid var(--roi-edge);border-radius:6px;padding:6px;font-size:11.5px;user-select:text;"></textarea>
-          <button id="b-save-words" style="width:100%;margin:6px 0 8px;background:linear-gradient(135deg,#16763a,#136039);color:#fff;border:none;padding:6px;border-radius:6px;cursor:pointer;font-weight:bold;">💾 儲存自訂貴重詞並套用至倉庫</button>
+          <div style="font-weight:700;color:var(--roi-title-text);margin-bottom:4px;font-size:11.5px;">🔒 自訂倉庫貴重保護詞 (由你決定)</div>
+          <textarea id="i-words" rows="2" placeholder="例：布里刊, 亡者遺物, 神之金屬, 鋁" style="width:100%;box-sizing:border-box;background:var(--roi-inset);color:var(--roi-text);border:1px solid var(--roi-edge);border-radius:6px;padding:6px 8px;font:inherit;font-size:11.5px;user-select:text;"></textarea>
+          <button id="b-save-words" class="roi-btn roi-btn-primary" style="width:100%;margin:6px 0 8px;">💾 儲存自訂貴重詞並套用至倉庫</button>
           <div style="display:flex;gap:6px;">
-            <button id="b-exp-json" style="flex:1;background:linear-gradient(135deg,#0369a1,#075581);color:#fff;border:none;padding:6px;border-radius:6px;cursor:pointer;font-weight:bold;">📤 匯出備份</button>
-            <button id="b-imp-json" style="flex:1;background:var(--roi-selected);color:var(--roi-text);border:none;padding:6px;border-radius:6px;cursor:pointer;font-weight:bold;">📥 匯入還原</button>
+            <button id="b-exp-json" class="roi-btn" style="flex:1;">📤 匯出備份</button>
+            <button id="b-imp-json" class="roi-btn" style="flex:1;">📥 匯入還原</button>
             <input type="file" id="i-imp-file" accept=".json" style="display:none;">
           </div>
         </div>
@@ -5785,7 +4773,6 @@
       if (mktAuto15s && !input.checked) stopMktAuto('已手動停止 15s 自動整理');
       else if (!mktAuto15s && input.checked && mktPanel.isConnected && !mktPanel.hidden) startMktAuto();
     });
-    bindRefineSettings(settings, settingsStatus);
 
     document.getElementById('b-save-words').onclick = () => {
       let words;
@@ -5804,7 +4791,6 @@
         words: state.customProtectWords,
         wh: { marks: state.whMarks, autoLocks: state.whAutoLocks, pins: state.whPins },
         priceOptions,
-        refineMaterialBatch: refMaterialBatch,
         favs: [...mktFavs]
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -5831,8 +4817,8 @@
 
     const bPause = document.getElementById('b-pause');
     bPause.onclick = () => {
-      if (!state.paused) { state.accMs += Date.now() - state.lastResumed; state.paused = true; bPause.textContent = '▶️ 繼續監測'; bPause.style.background = 'linear-gradient(135deg,#16763a,#136039)'; }
-      else { state.lastResumed = Date.now(); state.paused = false; bPause.textContent = '⏸️ 暫停監測'; bPause.style.background = 'linear-gradient(135deg,#a34f05,#854009)'; }
+      if (!state.paused) { state.accMs += Date.now() - state.lastResumed; state.paused = true; bPause.textContent = '▶️ 繼續監測'; bPause.className = 'roi-btn roi-btn-ok'; }
+      else { state.lastResumed = Date.now(); state.paused = false; bPause.textContent = '⏸️ 暫停監測'; bPause.className = 'roi-btn roi-btn-warn'; }
       combatHitMeter.interrupt(Date.now());
       updateHUD();
     };
@@ -6025,19 +5011,22 @@
       return;
     }
     box.replaceChildren(...shown.map((c) => {
-      const row = element('div', null, `display:flex;justify-content:space-between;align-items:center;background:var(--roi-panel);padding:6px 10px;border-radius:6px;margin-bottom:5px;border-left:3px solid ${c.running ? '#22c55e' : '#ef4444'}`);
+      const row = element('div', null, `border-left-color:${c.running ? 'var(--roi-success)' : 'var(--roi-danger)'}`);
+      row.className = 'ro-char-row';
       const detail = element('div');
       const map = charMaps?.get(c.mapId)?.name || (Object.hasOwn(TOWN_NAMES, c.mapId) && TOWN_NAMES[c.mapId]) || c.mapId || '—';
       const zeny = balance(c.id);
-      const summary = element('div', `📍 ${map} ｜ 💰 ${zeny === null ? '待同步' : zeny.toLocaleString('zh-TW') + ' Z'}`, 'font-size:11px;color:var(--roi-info);margin-top:2px');
+      const summary = element('div', `📍 ${map} ｜ 💰 ${zeny === null ? '待同步' : zeny.toLocaleString('zh-TW') + ' Z'}`, 'font-size:11px;color:var(--roi-muted);margin-top:2px;font-variant-numeric:tabular-nums;');
       if (c.mapId && c.mapId !== map) summary.title = c.mapId;
       detail.append(element('b', c.name), element('small', ` (Lv.${c.baseLv}/${c.jobLv})`, 'color:var(--roi-muted)'), summary);
       const alert = state.charAlerts[c.id];
       if (alert) {
-        detail.append(element('small', '⚠ ' + alert.reason, 'color:var(--roi-danger)'));
+        detail.append(element('small', '⚠ ' + alert.reason, 'color:var(--roi-danger);font-weight:600;'));
         if (alert.reason !== '已停止掛機') row.onclick = () => clearTransientCharAlerts(c.id);
       }
-      row.append(detail, element('b', c.running ? '🟢掛機' : '🔴停止', `color:${c.running ? 'var(--roi-success)' : 'var(--roi-danger)'}`));
+      const badge = element('b', c.running ? '🟢 掛機' : '🔴 停止', `color:${c.running ? 'var(--roi-success)' : 'var(--roi-danger)'};background:${c.running ? 'var(--roi-ok-soft)' : 'var(--roi-danger-soft)'}`);
+      badge.className = 'ro-status-pill';
+      row.append(detail, badge);
       return row;
     }));
   }
@@ -6315,7 +5304,7 @@
     return new Promise((resolve) => {
       const dlg = document.createElement('dialog');
       dlg.dataset.roiPartyMoveDialog = '';
-      dlg.style.cssText = 'width:min(560px,calc(100vw - 24px));max-height:80vh;padding:16px 18px;background:var(--roi-surface);color:var(--roi-text);border:1.5px solid #38bdf8;border-radius:12px;box-shadow:0 16px 48px var(--roi-shadow);font-size:13px;';
+      dlg.style.cssText = 'width:min(560px,calc(100vw - 24px));max-height:80vh;padding:16px 18px;background:var(--roi-surface);color:var(--roi-text);border:1px solid var(--roi-frame);border-radius:var(--roi-radius);box-shadow:0 16px 48px var(--roi-shadow);font-size:13px;';
       dlg.append(element('div', `🚩 全隊移到 ${mapLabel(plan.target)}`, 'font-weight:bold;font-size:15px;color:var(--roi-info);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:8px;'));
       const list = element('div', null, 'max-height:46vh;overflow:auto;margin-bottom:10px;border:1px solid var(--roi-edge);border-radius:6px;padding:6px 10px;background:var(--roi-inset);');
       for (const r of plan.rows) {
@@ -6375,7 +5364,7 @@
     const cancel = () => { cancelled = true; confirmation?.abort(); runner?.cancel(); };
     const onLeave = () => { pageLeft = true; cancel(); };
     const checkActor = () => {
-      if (pageLeft || Number(state.activeCharId) !== me || refineIdentityEpoch !== epoch || refBusy || cartShortcutBusy) {
+      if (pageLeft || Number(state.activeCharId) !== me || refineIdentityEpoch !== epoch || cartShortcutBusy) {
         throw new PartyMoveError('角色已切換或頁面已離開，已停止移動', 0, 'ACTOR_CHANGED');
       }
     };
@@ -6472,7 +5461,7 @@
     if (group.nextElementSibling !== bar) group.after(bar);
   }
 
-  const hasActiveOperation = () => refBusy || cartShortcutBusy || whBoxOpenBusy || partyMoveActive !== null;
+  const hasActiveOperation = () => cartShortcutBusy || whBoxOpenBusy || partyMoveActive !== null;
   const isActiveWindow = () => hasActiveOperation() ||
     (!document.hidden && (document.hasFocus() || performance.now() - lastInteractionAt <= TIMING.recentInteraction));
 
@@ -6563,7 +5552,6 @@
     refreshRareHelper();
     const refreshAnnotations = !document.hidden || hasActiveOperation();
     if (refreshAnnotations && document.querySelector('table.xp-table')) alignAndColorizeNativeMarkets();
-    if (document.querySelector('input[aria-label="搜尋物品"]') || refPanel) refreshRefinePanel();
     const legends = [...document.querySelectorAll('fieldset > legend')].map((l) => clean(l.textContent));
     if (
       document.querySelector([lootItemGroupSelector, lootOpenKoreSelector, monsterSelectSelector].join(',')) ||
@@ -6594,7 +5582,7 @@
     let domChanged = false, slowChanged = false, sawLog = false;
     for (const r of records) {
       const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
-      if (!el || !el.isConnected || el.closest('#ro-helper-hud,#roi-helper-mvp-panel,#roi-item-hover-tooltip,[data-roi-market-browser],[data-ro-wh-bar],[data-roi-wh-open-box],[data-roi-wh-box-dialog],[data-ro-rare-helper],[data-roi-settings-tools],[data-roi-refine-helper],[data-roi-price-search],[data-roi-upper-fold],[data-roi-party-move-bar],[data-roi-party-move-dialog]')) continue;
+      if (!el || !el.isConnected || el.closest('#ro-helper-hud,#roi-helper-mvp-panel,#roi-item-hover-tooltip,[data-roi-market-browser],[data-ro-wh-bar],[data-roi-wh-open-box],[data-roi-wh-box-dialog],[data-ro-rare-helper],[data-roi-settings-tools],[data-roi-price-search],[data-roi-upper-fold],[data-roi-party-move-bar],[data-roi-party-move-dialog]')) continue;
       if (r.type === 'attributes' && !el.matches('fieldset') && !el.querySelector('fieldset') &&
           !el.matches(hudSkillControls) && !el.querySelector(hudSkillControls) &&
           !el.matches('[role="tabpanel"][aria-label="道具"]') && !el.querySelector('[role="tabpanel"][aria-label="道具"]')) continue;
@@ -6718,9 +5706,9 @@
       }
       #roi-helper-mvp-open:hover,
       #roi-helper-mvp-open[aria-expanded="true"] {
-        border-bottom-color: var(--roi-warning);
-        color: var(--roi-warning);
-        background: var(--roi-panel);
+        border-bottom-color: var(--roi-info);
+        color: var(--roi-title-text);
+        background: var(--roi-surface);
       }
       #roi-helper-mvp-open .badge {
         display: inline-flex;
@@ -6730,8 +5718,9 @@
         height: 16px;
         padding: 0 4px;
         border-radius: 999px;
-        background: #f59e0b;
-        color: #16120a;
+        background: var(--roi-warn-soft);
+        color: var(--roi-warning);
+        border: 1px solid color-mix(in srgb, var(--roi-warning) 45%, transparent);
         font-size: 10.5px;
         font-weight: 800;
         font-variant-numeric: tabular-nums;
@@ -6750,12 +5739,12 @@
         max-height: 84dvh;
         padding: 0;
         background: var(--roi-surface);
-        backdrop-filter: blur(12px);
+        backdrop-filter: blur(10px);
         color: var(--roi-text);
-        border: 1.5px solid var(--roi-frame);
-        border-radius: 12px;
-        box-shadow: 0 20px 64px var(--roi-shadow);
-        font: 13.5px/1.45 system-ui, -apple-system, "Microsoft JhengHei", sans-serif;
+        border: 1px solid var(--roi-frame);
+        border-radius: var(--roi-radius);
+        box-shadow: 0 18px 48px var(--roi-shadow);
+        font: 13px/1.45 system-ui, -apple-system, "Microsoft JhengHei", sans-serif;
         overflow: hidden;
       }
       #roi-helper-mvp-panel:not([open]) { display: none; }
@@ -6763,22 +5752,23 @@
 
       #roi-helper-mvp-panel button {
         border: 1px solid var(--roi-edge);
-        background: var(--roi-panel);
+        background: var(--roi-btn-bg);
         color: var(--roi-text);
-        border-radius: 7px;
-        padding: 6px 12px;
+        border-radius: var(--roi-radius-sm);
+        padding: 5px 11px;
         font: inherit;
+        font-weight: 600;
         cursor: pointer;
         transition: background .15s ease, border-color .15s ease, color .15s ease;
       }
       #roi-helper-mvp-panel button:hover {
-        background: var(--roi-selected);
-        border-color: #6b84a3;
+        background: var(--roi-hover);
+        border-color: var(--roi-frame);
       }
       #roi-helper-mvp-panel button:focus-visible,
       #roi-helper-mvp-open:focus-visible,
       #roi-helper-mvp-panel input:focus-visible {
-        outline: 2px solid #ffcf80;
+        outline: 2px solid var(--roi-info);
         outline-offset: 2px;
       }
 
@@ -6789,7 +5779,6 @@
         gap: 12px;
         padding: 11px 16px;
         background: var(--roi-title);
-        border-top: 2px solid #fbbf24;
         border-bottom: 1px solid var(--roi-edge);
       }
       #roi-helper-mvp-panel .title-wrap {
@@ -6805,10 +5794,10 @@
       }
       #roi-helper-mvp-panel h2 {
         margin: 0;
-        color: var(--roi-info);
-        font-size: 16.5px;
+        color: var(--roi-title-text);
+        font-size: 15.5px;
         font-weight: 750;
-        letter-spacing: .02em;
+        letter-spacing: .01em;
       }
       #roi-helper-mvp-panel .header-actions {
         display: flex;
@@ -6817,13 +5806,12 @@
         flex-shrink: 0;
       }
       #roi-helper-mvp-panel .btn-ghost {
-        background: transparent;
-        border-color: #3d4f66;
-        color: var(--roi-muted);
+        background: color-mix(in srgb, var(--roi-title-text) 10%, transparent);
+        border-color: color-mix(in srgb, var(--roi-title-text) 24%, transparent);
+        color: var(--roi-title-text);
       }
       #roi-helper-mvp-panel .btn-ghost:hover {
-        background: var(--roi-panel);
-        color: var(--roi-text);
+        background: color-mix(in srgb, var(--roi-title-text) 20%, transparent);
       }
 
       #roi-helper-mvp-panel .toolbar {
@@ -6834,7 +5822,19 @@
         gap: 10px;
         padding: 9px 16px;
         background: var(--roi-panel);
-        border-bottom: 1px solid var(--roi-edge);
+        border-bottom: 1px solid var(--roi-edge-soft);
+        font-size: 12.5px;
+      }
+      #roi-helper-mvp-panel .toolbar label {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        color: var(--roi-text);
+        cursor: pointer;
+      }
+      #roi-helper-mvp-panel .toolbar input[type="checkbox"],
+      #roi-helper-mvp-panel .mvp-rotation input[type="checkbox"] {
+        accent-color: var(--roi-info);
       }
       #roi-helper-mvp-panel .filters {
         display: flex;
@@ -6847,33 +5847,33 @@
         gap: 6px;
         padding: 4px 10px;
         border-radius: 999px;
-        border: 1px solid var(--roi-edge);
-        background: var(--roi-panel);
+        border: 1px solid var(--roi-edge-soft);
+        background: var(--roi-surface);
         color: var(--roi-muted);
-        font-size: 12.5px;
-        font-weight: 500;
+        font-size: 12px;
+        font-weight: 600;
       }
       #roi-helper-mvp-panel .filter-chip:hover {
-        border-color: #5a7291;
+        border-color: var(--roi-frame);
         color: var(--roi-text);
       }
       #roi-helper-mvp-panel .filter-chip[aria-pressed="true"] {
         background: var(--roi-selected);
-        border-color: #82a6d1;
-        color: var(--roi-text);
-        font-weight: 650;
+        border-color: var(--roi-frame);
+        color: var(--roi-title-text);
+        font-weight: 700;
       }
       #roi-helper-mvp-panel .filter-chip .count {
         padding: 0 5px;
         border-radius: 999px;
-        background: var(--roi-surface);
+        background: var(--roi-panel);
         color: var(--roi-muted);
         font-size: 11px;
         font-variant-numeric: tabular-nums;
       }
       #roi-helper-mvp-panel .filter-chip[aria-pressed="true"] .count {
-        background: var(--roi-panel);
-        color: var(--roi-warning);
+        background: var(--roi-surface);
+        color: var(--roi-info);
       }
 
       #roi-helper-mvp-panel .search-wrap {
@@ -6886,11 +5886,11 @@
         box-sizing: border-box;
         padding: 5px 28px 5px 10px;
         border: 1px solid var(--roi-edge);
-        border-radius: 7px;
-        background: var(--roi-surface);
+        border-radius: var(--roi-radius-sm);
+        background: var(--roi-inset);
         color: var(--roi-text);
         font: inherit;
-        font-size: 13px;
+        font-size: 12.5px;
       }
       #roi-helper-mvp-panel .search-input::placeholder { color: var(--roi-muted); }
       #roi-helper-mvp-panel .search-clear {
@@ -6910,6 +5910,49 @@
         color: var(--roi-text);
       }
 
+      #roi-helper-mvp-panel .mvp-rotation {
+        padding: 7px 16px;
+        background: var(--roi-inset);
+        border-bottom: 1px solid var(--roi-edge-soft);
+        font-size: 12.5px;
+      }
+      #roi-helper-mvp-panel .mvp-rotation > summary {
+        cursor: pointer;
+        font-weight: 700;
+        color: var(--roi-title-text);
+        user-select: none;
+      }
+      #roi-helper-mvp-panel .mvp-rotation-list {
+        max-height: 24vh;
+        overflow: auto;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 4px 10px;
+        margin: 8px 0;
+        padding: 8px;
+        background: var(--roi-surface);
+        border: 1px solid var(--roi-edge-soft);
+        border-radius: var(--roi-radius-sm);
+        scrollbar-width: thin;
+      }
+      #roi-helper-mvp-panel .mvp-rotation-list label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px 4px;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      #roi-helper-mvp-panel .mvp-rotation-list label:hover {
+        background: var(--roi-hover);
+      }
+      #roi-helper-mvp-panel .mvp-rotation-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
       #roi-helper-mvp-panel small { color: var(--roi-muted); font-size: 12px; }
 
       #roi-helper-mvp-panel main {
@@ -6918,38 +5961,39 @@
         overscroll-behavior: contain;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 14px;
+        scrollbar-width: thin;
       }
       #roi-helper-mvp-panel .notice-bar {
         margin: 0;
         padding: 8px 12px;
         border-radius: 8px;
         background: var(--roi-panel);
-        border: 1px solid var(--roi-edge);
+        border: 1px solid var(--roi-edge-soft);
         color: var(--roi-text);
-        font-size: 12.5px;
+        font-size: 12px;
       }
       #roi-helper-mvp-panel .notice-bar.warn {
-        background: var(--roi-inset);
-        border-color: #7c5330;
+        background: var(--roi-warn-soft);
+        border-color: color-mix(in srgb, var(--roi-warning) 45%, var(--roi-edge));
         color: var(--roi-warning);
       }
 
       #roi-helper-mvp-panel .group-section {
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 9px;
       }
       #roi-helper-mvp-panel .group-header {
         display: flex;
         align-items: center;
         gap: 8px;
-        padding-bottom: 4px;
-        border-bottom: 1px solid var(--roi-edge);
+        padding-bottom: 5px;
+        border-bottom: 1px solid var(--roi-edge-soft);
         color: var(--roi-text);
-        font-size: 13px;
+        font-size: 12.5px;
         font-weight: 700;
-        letter-spacing: .03em;
+        letter-spacing: .02em;
       }
       #roi-helper-mvp-panel .group-dot {
         width: 8px;
@@ -6957,19 +6001,19 @@
         border-radius: 50%;
         flex-shrink: 0;
       }
-      #roi-helper-mvp-panel .group-dot.window { background: #f59e0b; box-shadow: 0 0 8px #f59e0b99; }
-      #roi-helper-mvp-panel .group-dot.upcoming { background: #60a5fa; }
-      #roi-helper-mvp-panel .group-dot.passed { background: #34d399; }
-      #roi-helper-mvp-panel .group-dot.unknown { background: #64748b; }
+      #roi-helper-mvp-panel .group-dot.window { background: var(--roi-warning); box-shadow: 0 0 6px color-mix(in srgb, var(--roi-warning) 55%, transparent); }
+      #roi-helper-mvp-panel .group-dot.upcoming { background: var(--roi-info); }
+      #roi-helper-mvp-panel .group-dot.passed { background: var(--roi-success); }
+      #roi-helper-mvp-panel .group-dot.unknown { background: var(--roi-muted); }
       #roi-helper-mvp-panel .group-count {
         color: var(--roi-muted);
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 500;
       }
 
       #roi-helper-mvp-panel .cards-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
         gap: 10px;
         align-items: stretch;
       }
@@ -6979,30 +6023,29 @@
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        gap: 10px;
-        padding: 11px 12px 11px 14px;
+        gap: 9px;
+        padding: 11px 12px 11px 13px;
         background: var(--roi-panel);
-        border: 1px solid rgba(71, 85, 105, 0.65);
-        border-left-width: 4px;
-        border-radius: 10px;
-        transition: border-color .15s ease, transform .15s ease;
+        border: 1px solid var(--roi-edge-soft);
+        border-left-width: 3.5px;
+        border-radius: 9px;
+        transition: border-color .15s ease, background .15s ease;
       }
       #roi-helper-mvp-panel article.mvp-card:hover {
-        border-color: #64748b;
+        border-color: var(--roi-frame);
       }
       #roi-helper-mvp-panel article.mvp-card[data-state="window"] {
-        border-left-color: #f59e0b;
-        background: var(--roi-panel);
+        border-left-color: var(--roi-warning);
       }
       #roi-helper-mvp-panel article.mvp-card[data-state="upcoming"] {
-        border-left-color: #60a5fa;
+        border-left-color: var(--roi-info);
       }
       #roi-helper-mvp-panel article.mvp-card[data-state="passed"] {
-        border-left-color: #34d399;
+        border-left-color: var(--roi-success);
       }
       #roi-helper-mvp-panel article.mvp-card[data-state="unknown"] {
-        border-left-color: #4b5d75;
-        opacity: .92;
+        border-left-color: var(--roi-edge);
+        opacity: .9;
       }
 
       #roi-helper-mvp-panel .boss-head {
@@ -7011,18 +6054,18 @@
         gap: 11px;
       }
       #roi-helper-mvp-panel .portrait {
-        flex: 0 0 64px;
-        height: 64px;
+        flex: 0 0 60px;
+        height: 60px;
         display: grid;
         place-items: center;
-        border: 1px solid var(--roi-edge);
+        border: 1px solid var(--roi-edge-soft);
         border-radius: 8px;
-        background: var(--roi-panel);
+        background: var(--roi-inset);
         overflow: hidden;
       }
       #roi-helper-mvp-panel canvas {
-        width: 64px;
-        height: 64px;
+        width: 60px;
+        height: 60px;
         image-rendering: pixelated;
       }
       #roi-helper-mvp-panel .no-portrait {
@@ -7045,9 +6088,9 @@
       #roi-helper-mvp-panel h3 {
         margin: 0;
         color: var(--roi-text);
-        font-size: 16px;
+        font-size: 15px;
         font-weight: 700;
-        letter-spacing: .02em;
+        letter-spacing: .01em;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -7056,26 +6099,26 @@
         flex-shrink: 0;
         padding: 2px 8px;
         border-radius: 999px;
-        font-size: 11.5px;
-        font-weight: 650;
+        font-size: 11px;
+        font-weight: 700;
         font-variant-numeric: tabular-nums;
-        background: var(--roi-panel);
+        background: var(--roi-surface);
         color: var(--roi-muted);
-        border: 1px solid var(--roi-edge);
+        border: 1px solid var(--roi-edge-soft);
       }
       #roi-helper-mvp-panel .status-pill[data-state="window"] {
-        background: var(--roi-inset);
-        border-color: #b46914;
+        background: var(--roi-warn-soft);
+        border-color: color-mix(in srgb, var(--roi-warning) 45%, transparent);
         color: var(--roi-warning);
       }
       #roi-helper-mvp-panel .status-pill[data-state="upcoming"] {
-        background: var(--roi-inset);
-        border-color: #2f629e;
+        background: var(--roi-info-soft);
+        border-color: color-mix(in srgb, var(--roi-info) 45%, transparent);
         color: var(--roi-info);
       }
       #roi-helper-mvp-panel .status-pill[data-state="passed"] {
-        background: var(--roi-inset);
-        border-color: #256e59;
+        background: var(--roi-ok-soft);
+        border-color: color-mix(in srgb, var(--roi-success) 45%, transparent);
         color: var(--roi-success);
       }
 
@@ -7084,15 +6127,16 @@
         align-items: center;
         gap: 6px;
         color: var(--roi-muted);
-        font-size: 12px;
+        font-size: 11.5px;
         font-variant-numeric: tabular-nums;
       }
       #roi-helper-mvp-panel .source-tag {
-        padding: 0 5px;
+        padding: 1px 6px;
         border-radius: 4px;
-        background: var(--roi-panel);
+        background: var(--roi-info-soft);
         color: var(--roi-info);
-        font-size: 11px;
+        font-size: 10.5px;
+        font-weight: 600;
       }
 
       #roi-helper-mvp-panel .maps-list {
@@ -7100,11 +6144,11 @@
         flex-direction: column;
         gap: 7px;
         padding-top: 8px;
-        border-top: 1px solid var(--roi-edge);
+        border-top: 1px solid var(--roi-edge-soft);
       }
       #roi-helper-mvp-panel .multi-map-hint {
         color: var(--roi-muted);
-        font-size: 11.5px;
+        font-size: 11px;
       }
       #roi-helper-mvp-panel .map-row {
         display: flex;
@@ -7112,8 +6156,8 @@
         gap: 5px;
         padding: 7px 9px;
         border-radius: 7px;
-        background: var(--roi-panel);
-        border: 1px solid var(--roi-edge);
+        background: var(--roi-surface);
+        border: 1px solid var(--roi-edge-soft);
       }
       #roi-helper-mvp-panel .map-top {
         display: flex;
@@ -7127,26 +6171,26 @@
         gap: 5px;
         padding: 4px 9px;
         background: var(--roi-panel);
-        border-color: #395878;
+        border-color: var(--roi-edge);
         color: var(--roi-text);
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 600;
         text-align: left;
       }
       #roi-helper-mvp-panel .map-btn:hover {
         background: var(--roi-selected);
-        border-color: #5b87b5;
-        color: var(--roi-text);
+        border-color: var(--roi-frame);
+        color: var(--roi-title-text);
       }
       #roi-helper-mvp-panel .map-btn::after {
         content: '同帳號前往 ›';
         color: var(--roi-info);
-        font-size: 11.5px;
-        font-weight: 500;
+        font-size: 11px;
+        font-weight: 600;
       }
       #roi-helper-mvp-panel .interval-tag {
         color: var(--roi-muted);
-        font-size: 11.5px;
+        font-size: 11px;
         white-space: nowrap;
         font-variant-numeric: tabular-nums;
       }
@@ -7155,7 +6199,7 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        font-size: 12.5px;
+        font-size: 12px;
       }
       #roi-helper-mvp-panel .window-label {
         color: var(--roi-muted);
@@ -7163,30 +6207,30 @@
       }
       #roi-helper-mvp-panel .time {
         color: var(--roi-warning);
-        font-weight: 650;
+        font-weight: 700;
         font-variant-numeric: tabular-nums;
       }
       #roi-helper-mvp-panel .progress-track {
-        height: 3px;
+        height: 4px;
         border-radius: 999px;
-        background: var(--roi-panel);
+        background: var(--roi-inset);
         overflow: hidden;
       }
       #roi-helper-mvp-panel .progress-fill {
         height: 100%;
         border-radius: 999px;
-        background: #60a5fa;
+        background: var(--roi-info);
       }
-      #roi-helper-mvp-panel .progress-fill[data-state="window"] { background: #f59e0b; }
-      #roi-helper-mvp-panel .progress-fill[data-state="passed"] { background: #34d399; }
+      #roi-helper-mvp-panel .progress-fill[data-state="window"] { background: var(--roi-warning); }
+      #roi-helper-mvp-panel .progress-fill[data-state="passed"] { background: var(--roi-success); }
 
       #roi-helper-mvp-panel .empty-state {
         padding: 28px 16px;
         text-align: center;
         color: var(--roi-muted);
         background: var(--roi-panel);
-        border: 1px dashed #32445c;
-        border-radius: 10px;
+        border: 1px dashed var(--roi-edge);
+        border-radius: 9px;
       }
 
       #roi-helper-mvp-panel footer {
@@ -7196,7 +6240,7 @@
         gap: 12px;
         padding: 9px 16px;
         background: var(--roi-panel);
-        border-top: 1px solid var(--roi-edge);
+        border-top: 1px solid var(--roi-edge-soft);
       }
 
       @media (max-width: 560px) {
@@ -7483,6 +6527,30 @@
 
     let lastBackgroundAt = -Infinity;
     let latestData;
+    let serverRecords = null, serverReadBusy = false, serverReadAt = -Infinity;
+    let serverReadError = '';
+    async function refreshServerRecords(force = false) {
+      const actor = Number(state.activeCharId), epoch = refineIdentityEpoch;
+      if (!(actor > 0) || document.hidden || serverReadBusy || (!force && performance.now() - serverReadAt < 15000)) return;
+      serverReadBusy = true;
+      serverReadAt = performance.now();
+      try {
+        const result = await partyApiJson('/api/characters/' + actor + '?deferCatchup=1');
+        if (Number(state.activeCharId) !== actor || refineIdentityEpoch !== epoch) return;
+        const snapshot = result?.snapshot;
+        if (Number(result?.characterId) !== actor || !snapshot?.character?.name || !snapshot.mapId ||
+            !Array.isArray(snapshot.mvpLastKill) || snapshot.mvpLastKill.some(entry =>
+              !entry || typeof entry.name !== 'string' || (!entry.noMvp && entry.at != null && !timestamp(entry.at)))) {
+          throw Error('伺服器討伐紀錄尚未完整');
+        }
+        serverRecords = { actor, epoch, snapshot };
+        serverReadError = '';
+        const data = capture();
+        if (isRadarOpen()) render(data);
+      } catch (error) {
+        serverReadError = '即時討伐紀錄更新失敗，正在顯示先前紀錄 · ' + error.message;
+      } finally { serverReadBusy = false; }
+    }
     const findStatsList = () => [...document.querySelectorAll('ul[aria-label="MVP 最後一次擊殺"]')]
       .find((list) => visibleIgnoringAria(list) && !list.closest('[hidden],[inert],[aria-hidden="true"]'));
     function capture(list = findStatsList()) {
@@ -7492,6 +6560,7 @@
       const api = profile && foregroundMvpSnapshot?.character.name?.trim() === profile ? foregroundMvpSnapshot : null;
       if (profile && profile !== lastProfile) {
         lastProfile = profile;
+        serverReadError = '';
         try { sessionStorage.setItem(profileKey, profile); } catch { log("mvp", "無法取得或同步本機 MVP 設定"); }
       }
       const live = new Map();
@@ -7517,11 +6586,77 @@
           if (!entry?.noMvp) record(entry?.name, timestamp(entry?.at));
         }
       }
-      latestData = {profile, live, hasList:Boolean(list) || Array.isArray(snap?.mvpLastKill) || Boolean(api)};
+      for (const source of [api, snap]) recordMapSnapshot(profile, source, live);
+      const field = list?.closest('fieldset');
+      if (profile && field?.querySelector('legend')?.textContent.trim() === '地點與戰況') {
+        const mapRow = [...field.querySelectorAll('span')].find(el => el.textContent.trim() === '地圖')?.parentElement;
+        const place = mapRow?.lastElementChild?.textContent.replace(/\s/g, '');
+        for (const row of list.children) {
+          const boss = mvpBossName(row.children[0]?.textContent || '');
+          const map = schedules[boss]?.find(m => m[0].replace(/\s/g, '') === place);
+          const at = readMinute(row.children[1]?.textContent || '', Date.now());
+          if (map && at && !ambiguousMapTime(profile, boss, map[1], at))
+            remember(profile, mapKey(boss, map[1]), at);
+        }
+      }
+      const authoritative = serverRecords?.actor === Number(state.activeCharId) &&
+        serverRecords.epoch === refineIdentityEpoch && serverRecords.snapshot.character.name.trim() === profile
+        ? serverRecords.snapshot : null;
+      if (authoritative) {
+        // Fresh authenticated data wins over another character's saved history and old Fiber props,
+        // without regressing a newer live kill received from foreground API/Fiber during the 15s refresh window.
+        for (const entry of authoritative.mvpLastKill) {
+          if (entry.noMvp) continue;
+          const boss = mvpBossName(entry.name), at = timestamp(entry.at);
+          if (!boss || !at) continue;
+          live.set(boss, Math.max(live.get(boss) || 0, at));
+          remember(profile, boss, at);
+          const id = entry.mapId ?? authoritative.mapId;
+          if (schedules[boss]?.some(map => map[1] === id) &&
+              (entry.mapId || !ambiguousMapTime(profile, boss, id, at))) {
+            const key = mapKey(boss, id);
+            live.set(key, Math.max(live.get(key) || 0, at));
+            remember(profile, key, at);
+          }
+        }
+      }
+      latestData = {profile, live, hasList:Boolean(list) || Array.isArray(snap?.mvpLastKill) || Boolean(api) || Boolean(authoritative)};
       updateFloatingBadge(latestData);
       return latestData;
     }
 
+    function mapKey(boss, id) { return boss + '@' + id; }
+    // Native text reports only minutes. An unattributed repeat from a different map
+    // cannot confirm a second kill within the same displayed minute.
+    function ambiguousMapTime(profile, boss, id, at) {
+      const maps = schedules[boss];
+      if (!maps || maps.length < 2) return false;
+      const kills = savedKills(profile);
+      return maps.some(map => map[1] !== id &&
+        Math.floor(kills.get(mapKey(boss, map[1])) / 60000) === Math.floor(at / 60000));
+    }
+    function mapTime(kills, boss, id) {
+      return kills.get(mapKey(boss, id)) ?? (schedules[boss]?.length === 1 ? kills.get(boss) : undefined);
+    }
+    function recordMapSnapshot(profile, snap, live) {
+      if (!profile || snap?.character?.name?.trim() !== profile || !Array.isArray(snap.mvpLastKill)) return;
+      for (const entry of snap.mvpLastKill) {
+        if (entry?.noMvp || typeof entry?.name !== 'string') continue;
+        const boss = mvpBossName(entry.name), at = timestamp(entry.at);
+        const id = entry.mapId || snap.mapId;
+        if (!at || !id || !schedules[boss]?.some(map => map[1] === id)) continue;
+        if (!entry.mapId && ambiguousMapTime(profile, boss, id, at)) continue;
+        const key = mapKey(boss, id);
+        live.set(key, Math.max(at, live.get(key) || 0));
+        remember(profile, key, at);
+      }
+    }
+    function bossTiming(name, maps, kills, now) {
+      if (!maps.length) return evaluateBoss(name, kills.get(name), [], now);
+      const order = ['window', 'passed', 'upcoming', 'unknown'];
+      return maps.map(map => evaluateBoss(name, mapTime(kills, name, map[1]), [map], now))
+        .sort((a,b) => order.indexOf(a.state) - order.indexOf(b.state) || a.sortTime - b.sortTime)[0];
+    }
     function evaluateBoss(name, at, maps, now) {
       const known = Number.isFinite(at);
       if (!known || !maps?.length) {
@@ -7556,7 +6691,6 @@
 
     function displayKills(owner, live) {
       const kills = new Map(owner ? savedKills(owner) : undefined);
-      for (const [name, at] of live) kills.set(name, Math.max(kills.get(name) || 0, at));
       const sources = new Map();
       if (state.mvpMergeRoster && owner && state.chars.some(c => c.name === owner)) {
         for (const c of state.chars) {
@@ -7567,6 +6701,10 @@
             sources.set(name, c.name);
           }
         }
+      }
+      for (const [name, at] of live) {
+        kills.set(name, at);
+        sources.delete(name);
       }
       return { kills, sources };
     }
@@ -7584,7 +6722,7 @@
       const { kills } = displayKills(owner, live);
       let windowCount = 0;
       for (const [name, maps] of Object.entries(schedules)) {
-        const info = evaluateBoss(name, kills.get(name), maps, now);
+        const info = bossTiming(name, maps, kills, now);
         if (info.state === 'window') windowCount++;
       }
       const text = windowCount > 0 ? String(windowCount) : '';
@@ -7592,6 +6730,7 @@
     }
 
     function captureBackground() {
+      void refreshServerRecords();
       const now = performance.now();
       if (now - lastBackgroundAt >= TIMING.mvpCaptureGap) {
         capture();
@@ -7627,6 +6766,9 @@
       const owner = profile || historical;
       const { kills, sources } = displayKills(owner, live);
 
+      if (serverReadError) results.append(node('p', serverReadError, 'notice-bar warn'));
+      results.append(node('p', '即時紀錄以伺服器回應為準；尚未讀取的地圖顯示各角色本機快取，歷史筆數可能不同。', 'notice-bar'));
+
       meta.textContent = historical
         ? `角色：${owner}（本機離線紀錄）`
         : `${profile || '未辨識角色'} · 更新於 ${format.format(now)}`;
@@ -7636,18 +6778,30 @@
       } else if (!profile && hasList) {
         results.append(node('p', '目前無法辨識角色名稱；開啟一次「統計」分頁即可依角色自動保存紀錄。', 'notice-bar'));
       } else if (!hasList && !kills.size) {
-        results.append(node('p', '尚未讀取到擊殺紀錄，請先切換至「統計」分頁一次再按「重新整理」。', 'notice-bar'));
+        results.append(node('p', '等待目前角色的地點與戰況紀錄。', 'notice-bar'));
       }
       if (storageFailed) {
         results.append(node('p', '瀏覽器目前無法寫入 localStorage，重新整理網頁後紀錄可能不會保留。', 'notice-bar warn'));
       }
 
-      const allNames = [...new Set([...kills.keys(), ...Object.keys(schedules)])];
+      const allNames = [...new Set([...[...kills.keys()].filter(key => !key.includes('@')), ...Object.keys(schedules)])];
       const items = allNames.map(name => {
-        const at = kills.get(name);
         const maps = Object.hasOwn(schedules, name) ? schedules[name] : [];
-        const evalInfo = evaluateBoss(name, at, maps, now);
-        return { name, at, maps, ...evalInfo };
+        let at, sourceKey = name;
+        if (maps.length) {
+          for (const map of maps) {
+            const t = mapTime(kills, name, map[1]);
+            if (Number.isFinite(t) && (!Number.isFinite(at) || t > at)) {
+              at = t;
+              sourceKey = kills.has(mapKey(name, map[1])) ? mapKey(name, map[1]) : name;
+            }
+          }
+          if (!Number.isFinite(at) && maps.length === 1) at = kills.get(name);
+        } else {
+          at = kills.get(name);
+        }
+        const evalInfo = bossTiming(name, maps, kills, now);
+        return { name, at, sourceKey, maps, ...evalInfo };
       });
 
       const counts = {
@@ -7703,7 +6857,7 @@
         );
         const grid = node('div', null, 'cards-grid');
 
-        for (const { name, at, maps, state, badgeText } of g.list) {
+        for (const { name, at, sourceKey, maps, state, badgeText } of g.list) {
           const known = Number.isFinite(at);
           const missing = !kills.has(name) && hasList;
           const card = document.createElement('article');
@@ -7730,10 +6884,11 @@
 
           const killMeta = node('div', null, 'kill-meta');
           if (known) {
-            const isLive = live.get(name) === at;
+            const isLive = live.get(sourceKey) === at || live.get(name) === at;
+            const sourceName = sources.get(sourceKey) ?? sources.get(name);
             killMeta.append(
               node('span', (isLive ? '最後擊殺 ' : '上次紀錄 ') + format.format(at)),
-              node('span', sources.has(name) ? '快取 · ' + sources.get(name) : isLive ? '即時' : '快取', 'source-tag')
+              node('span', sourceName ? '快取 · ' + sourceName : isLive ? '即時' : '快取', 'source-tag')
             );
           } else {
             killMeta.append(node('span', missing ? '目前清單無擊殺紀錄' : '尚未讀取到擊殺時間'));
@@ -7743,7 +6898,7 @@
           card.append(head);
 
           if (!maps?.length) {
-            card.append(node('small', '官方地圖表未列出沒地圖與重生間隔。'));
+            card.append(node('small', '官方地圖表未列出出沒地圖與重生間隔。'));
             grid.append(card);
             continue;
           }
@@ -7771,7 +6926,8 @@
               place.focus({ preventScroll: true });
             }
 
-            if (known && base != null) {
+            const at = mapTime(kills, name, id);
+            if (Number.isFinite(at) && base != null) {
               const start = at + base;
               const end = start + (variance || 0);
               const mapState = now < start ? 'upcoming' : (now <= end ? 'window' : 'passed');
@@ -7855,6 +7011,7 @@
     const positionPanel = draggable(panel, header);
     function openRadar() {
       if (isRadarOpen()) return;
+      void refreshServerRecords();
       panel.hidden = false;
       panel.setAttribute('open', '');
       open.setAttribute('aria-expanded', 'true');
@@ -7874,7 +7031,7 @@
       e.stopPropagation();
       toggleRadar();
     };
-    refresh.onclick = () => render();
+    refresh.onclick = () => { void refreshServerRecords(true); render(); };
 
     document.addEventListener('pointerdown', (e) => {
       if (!isRadarOpen()) return;
@@ -7888,6 +7045,124 @@
       if (e.key === 'Escape' && isRadarOpen()) closeRadar();
     });
 
+    // One controller owns the entire rotation, including the interval between party moves.
+    function mountRotation() {
+      const details = node('details', null, 'mvp-rotation'), options = node('div', null, 'mvp-rotation-list');
+      details.append(node('summary', '自動輪替 MVP'), options);
+      const choices = [];
+      for (const [boss, maps] of Object.entries(schedules)) {
+        for (const [place, id, delay] of maps) {
+          if (!(delay > 0)) continue;
+          const label = node('label'), box = node('input');
+          box.type = 'checkbox';
+          label.append(box, boss + ' · ' + place);
+          options.append(label);
+          choices.push({ boss, id, place, delay, box });
+        }
+      }
+      const actions = node('div', null, 'mvp-rotation-actions');
+      const control = node('button', '開始輪替', 'roi-btn roi-btn-primary'), status = node('span');
+      control.type = 'button';
+      status.setAttribute('role', 'status');
+      status.style.color = 'var(--roi-info)';
+      actions.append(control, status);
+      details.append(actions);
+      toolbar.after(details);
+      let running = null;
+      function stop() {
+        running?.abort();
+      }
+      window.addEventListener('pagehide', stop);
+      async function run(signal, selected) {
+        const actor = Number(state.activeCharId), epoch = refineIdentityEpoch;
+        if (!(actor > 0)) throw Error('無法確認目前角色');
+        let profile = '', index = 0, target = null, prior = 0, departed = 0;
+        function check() {
+          if (signal.aborted || epoch !== refineIdentityEpoch || Number(state.activeCharId) !== actor)
+            throw Error('已停止或角色已切換');
+        }
+        while (true) {
+          check();
+          const view = await partyApiJson('/api/characters/' + actor + '?deferCatchup=1');
+          check();
+          const snap = view?.snapshot, name = snap?.character?.name?.trim();
+          if (Number(view?.characterId) !== actor || !name || (profile && profile !== name))
+            throw Error('無法核對目前角色');
+          profile = name;
+          const live = new Map();
+          if (!snap.mapId || !Array.isArray(snap.mvpLastKill) || snap.mvpLastKill.some(entry =>
+            !entry || typeof entry.name !== 'string' || (!entry.noMvp && entry.at != null && !timestamp(entry.at)))) {
+            status.textContent = '等待完整地點與戰況紀錄';
+          } else {
+            recordMapSnapshot(profile, snap, live);
+            if (target) {
+              if (snap.mapId !== target.id) throw Error('目前地圖與輪替目標不同');
+              const at = live.get(mapKey(target.boss, target.id));
+              if (at && at > prior && at >= departed) {
+                status.textContent = '已確認擊殺 ' + target.boss + ' · ' + target.place;
+                target = null;
+              } else if (at && at < departed && Date.now() < at + target.delay) {
+                status.textContent = target.place + ' 已有討伐紀錄，等待重生';
+                target = null;
+              } else status.textContent = '等待確認擊殺 ' + target.boss + ' · ' + target.place;
+            }
+            if (!target && !document.hidden) {
+              const kills = savedKills(profile);
+              for (let offset = 0; offset < selected.length; offset++) {
+                const n = (index + offset) % selected.length, choice = selected[n];
+                const at = mapTime(kills, choice.boss, choice.id) || 0;
+                if (at && Date.now() < at + choice.delay) continue;
+                target = choice;
+                index = (n + 1) % selected.length;
+                prior = at;
+                departed = Date.now();
+                const result = await startSharedPartyMove(choice.id, message => {
+                  status.textContent = choice.place + ' · ' + message;
+                }, cancel => {
+                  if (cancel) signal.addEventListener('abort', cancel, { once:true });
+                  else if (cancelTravel) signal.removeEventListener('abort', cancelTravel);
+                  cancelTravel = cancel;
+                });
+                check();
+                if (!result.ok) throw Error('全隊移動未完成 · ' + result.lines.join('／'));
+                status.textContent = '已抵達 ' + choice.place + '，等待確認擊殺';
+                break;
+              }
+              if (!target) status.textContent = '所選地圖尚未進入重生時段';
+            }
+          }
+          await new Promise(resolve => {
+            const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
+            const timer = setTimeout(done, 10000);
+            signal.addEventListener('abort', done, { once:true });
+          });
+        }
+      }
+      let cancelTravel = null;
+      control.onclick = async () => {
+        if (running) { stop(); return; }
+        const selected = choices.filter(c => c.box.checked);
+        if (!selected.length) { status.textContent = '請先勾選目標'; return; }
+        if (!navigator.locks?.request) { status.textContent = '此瀏覽器無法鎖定輪替分頁'; return; }
+        const session = new AbortController();
+        running = session;
+        control.textContent = '停止輪替';
+        choices.forEach(c => { c.box.disabled = true; });
+        try {
+          await navigator.locks.request('roi-mvp-rotation', { ifAvailable:true }, lock => {
+            if (!lock) throw Error('另一個分頁正在輪替');
+            return run(session.signal, selected);
+          });
+        } catch (error) { status.textContent = '輪替停止 · ' + error.message; }
+        finally {
+          running = null;
+          cancelTravel = null;
+          control.textContent = '開始輪替';
+          choices.forEach(c => { c.box.disabled = false; });
+        }
+      };
+    }
+    mountRotation();
     captureBackground();
     window.setInterval(() => { if (!document.hidden) captureBackground(); }, TIMING.mvpBackground);
     document.addEventListener('visibilitychange', captureBackground);
