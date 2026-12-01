@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RO Idle 便利助手｜倉庫保護與跨城市場
 // @namespace    local.ro-idle.warehouse-helper
-// @version      3.5.9
+// @version      3.5.10
 // @description  整合倉庫保護、跨城查價、掛機設定、全裝備精煉傷害標記、露天懸浮完整數值與插卡檢視及角色收支統計與個人 MVP 時刻表。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -203,6 +203,9 @@
     }
     for (const value of [data.favs, settings['roi-favorites-v1']]) add('roi-favorites-v1', value, validateFavorites);
     for (const value of [data.priceOptions, settings['warehouse-auto-protect-v1']]) add('warehouse-auto-protect-v1', value, validatePriceOptions);
+    for (const value of [data.refineProfiles, settings['roi-refine-profiles-v1']]) {
+      if (value !== undefined) add('roi-refine-profiles-v1', value, validateRefineProfiles);
+    }
     return [...new Map(writes)];
   }
   function commitBackupWrites(writes) {
@@ -702,8 +705,8 @@
     if (committed === root && direct?.stateNode === el) {
       for (let node = direct; node; node = node.return) {
         if (node.memoizedProps && matcher(node.memoizedProps)) {
-          const route = fiberRouteFrom(root, direct);
-          if (route) fiberRouteMap.set(el, route);
+          // A committed DOM fiber already supplies the full ancestor path. Rebuilding its
+          // sibling-index route on every settings read adds work without helping this fast path.
           return node.memoizedProps;
         }
       }
@@ -2521,6 +2524,28 @@
   }, true);
 
   const rarePanels = new WeakMap(), rareKnownRoots = new Set(), rareLastMap = new WeakMap();
+  let rareDiscoveryVersion = 0, rareRootCache = null;
+  function invalidateRareRoots(record) {
+    const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+    if (!target) return;
+    const headers = 'fieldset,legend,h2,h3,h4,strong,b,[role="tabpanel"]';
+    if (record.type === 'attributes') {
+      if (['hidden','aria-hidden','inert'].includes(record.attributeName) || target.matches(headers) ||
+          target.querySelector('fieldset,legend') || [...rareKnownRoots].some(root => target.contains(root))) rareDiscoveryVersion++;
+      return;
+    }
+    if (target.closest('legend,h2,h3,h4,strong,b') ||
+        (target.childElementCount <= 3 && isRareHeading(target.textContent))) { rareDiscoveryVersion++; return; }
+    for (const node of [...(record.addedNodes || []), ...(record.removedNodes || [])]) {
+      if (node.nodeType !== 1) continue;
+      if (node.matches(headers) || node.querySelector(headers) ||
+          (node.childElementCount <= 3 && isRareHeading(node.textContent)) ||
+          [...rareKnownRoots].some(root => node.contains(root))) {
+        rareDiscoveryVersion++;
+        break;
+      }
+    }
+  }
   function validateRareAutoMap(value) {
     if (typeof value !== 'boolean') throw Error('稀有掉落開關格式不符');
     return value;
@@ -2555,8 +2580,15 @@
   }
 
   function findRareRoots() {
+    for (const root of rareKnownRoots) if (!root.isConnected) rareKnownRoots.delete(root);
+    if (rareRootCache?.version === rareDiscoveryVersion && rareRootCache.roots.every(root => root.isConnected)) {
+      return rareRootCache.roots.filter(visible);
+    }
     const found = new Set();
-    for (const h of document.querySelectorAll('legend,h2,h3,h4,strong,b,div,p,span')) {
+    let headings = [...document.querySelectorAll('legend,h2,h3,h4,strong,b')]
+      .filter(h => h.childElementCount <= 3 && isRareHeading(h.textContent));
+    if (!headings.length) headings = [...document.querySelectorAll('div,p,span')];
+    for (const h of headings) {
       if (h.childElementCount > 3 || !visible(h) || h.closest('[data-ro-rare-helper]') || !isRareHeading(h.textContent) || h.querySelector('input')) continue;
       const field = h.closest('fieldset');
       let matched = false, parent = h.parentElement;
@@ -2573,6 +2605,7 @@
     }
     const res = [...found].filter((r) => ![...found].some((o) => o !== r && r.contains(o)));
     res.forEach((r) => rareKnownRoots.add(r));
+    rareRootCache = {version: rareDiscoveryVersion, roots: res};
     return res;
   }
 
@@ -2660,7 +2693,8 @@
   function refreshRareHelper() {
     // 頁面沒有「必撿稀有掉落」文字時，略過整頁 div/span 掃描（原生 XPath 單次比對）。
     try {
-      if (![...document.body.children].some((c) => !c.matches('#ro-helper-hud,#roi-helper-mvp-panel,#roi-item-hover-tooltip,script,style') && c.textContent.includes('必撿稀有掉落'))) return;
+      if (!(typeof rareKnownRoots !== 'undefined' && rareKnownRoots.size) &&
+          ![...document.body.children].some((c) => !c.matches('#ro-helper-hud,#roi-helper-mvp-panel,#roi-item-hover-tooltip,script,style') && c.textContent.includes('必撿稀有掉落'))) return;
     } catch { log("rare", "無法保存或讀取稀有掉落設定"); }
     for (const root of findRareRoots()) {
       let panel = rarePanels.get(root);
@@ -3271,6 +3305,61 @@
     return candidates.length === 1 ? candidates[0] : null;
   };
   let refinePack = null, supplySession = null;
+  let refineProgress = null;
+  const refineProfileKey = 'roi-refine-profiles-v1';
+  function validateRefineProfiles(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 200) throw Error('精煉偏好格式不符');
+    const result = {};
+    for (const [id, prefs] of Object.entries(value)) {
+      if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)) || !prefs ||
+          !['same', 'one'].includes(prefs.mode) || typeof prefs.background !== 'boolean') throw Error('精煉角色偏好格式不符');
+      result[id] = {mode: prefs.mode, background: prefs.background};
+    }
+    return result;
+  }
+  function readRefinePreferences(actor) {
+    let profiles = {};
+    try { if (typeof GM_getValue === 'function') profiles = validateRefineProfiles(GM_getValue(refineProfileKey, {})); } catch { profiles = {}; }
+    return profiles[String(actor)] || {mode: 'same', background: false};
+  }
+  function saveRefinePreferences(actor, preferences) {
+    let profiles;
+    try { profiles = validateRefineProfiles(GM_getValue(refineProfileKey, {})); }
+    catch { profiles = {}; }
+    profiles[String(actor)] = preferences;
+    GM_setValue(refineProfileKey, validateRefineProfiles(profiles));
+  }
+  function syncRefineProgress() {
+    if (document.hidden) return;
+    const previous = document.querySelector('[data-roi-refine-progress]');
+    if (!refineProgress || Number(state.activeCharId) !== refineProgress.actor) {
+      if (previous) previous.hidden = true;
+      return;
+    }
+    if (previous) previous.hidden = false;
+    const panel = document.querySelector('[data-roi-supply]');
+    const status = panel?.querySelector('[role="status"]');
+    if (status && status.textContent !== refineProgress.message) status.textContent = refineProgress.message;
+    const card = document.getElementById('ro-hud-card');
+    if (!card) return;
+    let box = card.querySelector('[data-roi-refine-progress]');
+    if (!box) {
+      box = document.createElement('div');
+      box.dataset.roiRefineProgress = '';
+      box.style.cssText = 'padding:6px;font-size:11px;color:var(--roi-info);';
+      const text = document.createElement('span'), stop = document.createElement('button');
+      text.setAttribute('role', 'status');
+      stop.type = 'button'; stop.className = 'xp-btn small'; stop.textContent = '停止精煉';
+      stop.onclick = () => {
+        if (supplySession?.actor === Number(state.activeCharId)) supplySession.stop = true;
+      };
+      box.append(text, stop);
+      card.append(box);
+    }
+    const text = box.querySelector('span');
+    if (text.textContent !== refineProgress.message) text.textContent = refineProgress.message;
+    box.querySelector('button').hidden = !supplySession || supplySession.actor !== refineProgress.actor;
+  }
   const REFINE_SPEC_IGNORE = new Set(['uid', 'sid', 'qty', 'locked', 'sellOk']);
   function refineCanonicalJson(v) {
     if (Array.isArray(v)) return '[' + v.map(refineCanonicalJson).join(',') + ']';
@@ -3401,7 +3490,7 @@
     if (skillOre) return fit([], [], new Map([[skillOre, 1]]), 0);
 
     const existing = inv.filter(x => x.itemId === id && refineFilterMatch(x, filters, wornSet) &&
-      (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target)
+      (((x.refine || 0) >= min && (x.refine || 0) <= max) || filters.continuingUids?.has(x.uid)) && (x.refine || 0) < target)
       .sort((a, b) => (b.refine || 0) - (a.refine || 0) || a.uid - b.uid);
 
     if (source === 'backpack') {
@@ -3510,13 +3599,25 @@
   async function supplyRun(ctx, opts, status) {
     if (!ctx || hasActiveOperation()) throw Error('其他操作進行中');
     const actor = Number(state.activeCharId), epoch = refineIdentityEpoch, map = ctx.s.mapId, name = ctx.s.character.name;
-    const session = { stop: false };
+    const session = { stop: false, actor, epoch, background: opts.background === true, pageLeft: false };
+    const foregroundHost = session.background ? null : ctx.host;
+    ctx = null;
     supplySession = session;
-    const halt = () => { if (document.hidden) session.stop = true; };
+    const publish = session.background ? null : status;
+    status = message => {
+      refineProgress = {actor, message: session.background && !session.stop ? '背景續煉中 · '+message : message};
+      // Keep the last progress independent of a React-owned backpack panel.
+      if (publish && Number(state.activeCharId) === actor && foregroundHost.isConnected) publish(refineProgress.message);
+      if (typeof document.querySelector === 'function') syncRefineProgress();
+    };
+    const halt = () => { if (document.hidden && !session.background) session.stop = true; };
+    const leave = () => { session.pageLeft = true; session.stop = true; };
     document.addEventListener('visibilitychange', halt);
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', leave);
     let view, sentAt = -Infinity;
     const check = () => {
-      if (!actor || session.stop || document.hidden || !ctx.host.isConnected || epoch !== refineIdentityEpoch || actor !== Number(state.activeCharId)) throw Error('角色、頁面已切換或已停止');
+      if (!actor || session.stop || session.pageLeft || (!session.background && (document.hidden || !foregroundHost.isConnected)) ||
+          epoch !== refineIdentityEpoch || actor !== Number(state.activeCharId)) throw Error('角色、頁面已切換或已停止');
     };
     const accept = (v, enforceActive = true) => {
       if (enforceActive) check();
@@ -3525,11 +3626,34 @@
     };
     const read = async (enforceActive = true) => accept(await partyApiJson('/api/characters/' + actor + '?deferCatchup=1'), enforceActive);
     const commandRaw = async cmd => {
+      const beforeWait = view.snapshot;
+      const targetBefore = beforeWait.inventory.find(item => item.uid === cmd.uid);
+      const targetSignature = snapshot => {
+        const seed = snapshot.inventory.find(item => item.uid === cmd.uid);
+        if (!seed) return null;
+        const selected = cmd.type === 'refineTo' && cmd.scope === 'same'
+          ? findRefineBatchConflicts(snapshot, [seed], cmd).nativeTargets : [seed];
+        return selected.map(item => [item.uid, item.refine || 0, refineSpecKey(item), !!item.locked])
+          .sort((a,b) => a[0] - b[0]).map(item => JSON.stringify(item)).join('|');
+      };
+      const signature = targetBefore ? targetSignature(beforeWait) : null;
       await sleep(Math.max(0, 1000 - performance.now() + sentAt));
       check();
+      // A hidden browser may suspend the delay for much longer. Read authoritative state
+      // after waking and before using the expected command revision.
+      const ready = await read();
+      if (cmd.type === 'storageWithdraw') {
+        if (ready.weight > beforeWait.weight || ready.inventory.length > beforeWait.inventory.length) {
+          throw Error('領倉前背包容量已變動，請重新計算本批');
+        }
+      } else if (!targetBefore || !signature || targetSignature(ready) !== signature) {
+        throw Error('精煉前目標裝備或原生批量範圍已變動，已停止');
+      }
       sentAt = performance.now();
+      const quantitiesBefore = new Map();
+      for (const item of ready.inventory) quantitiesBefore.set(item.itemId, (quantitiesBefore.get(item.itemId) || 0) + item.qty);
       const phase = cmd.type === 'storageWithdraw' ? '領倉' : '精煉';
-      status('正在' + phase + '…');
+      status('等待伺服器回應 · ' + phase);
       let res;
       try {
         res = await partyCommand(actor, cmd, view.commandRevision);
@@ -3537,10 +3661,11 @@
         throw Error(phase + '失敗 · ' + error.message + '；請核對背包與倉庫後再啟動');
       }
       // 已送出的伺服器批量必須等待並確認回應結果；切角／停止／隱藏改於記錄本批結果後中止下一批。
-      const snapshot = (!res.view?.characterId || !res.view?.snapshot)
+      const direct = Boolean(res.view?.characterId && res.view?.snapshot);
+      const snapshot = !direct
         ? await read(false)
         : accept(res.view, false);
-      return { snapshot, refineTo: res.refineTo || null };
+      return { snapshot, quantitiesBefore, refineTo: res.refineTo || null, direct, response: res };
     };
     const command = async cmd => {
       const { snapshot } = await commandRaw(cmd);
@@ -3558,14 +3683,23 @@
     const summaryText = (left = 0) =>
       `成功 ${totals.success}、損壞 ${totals.broken}、達標 ${totals.reached}` + (left > 0 ? `、剩餘 ${left} 件` : '');
     try {
+      status('正在準備精煉');
       let s = await read();
       if (!opts.skill) {
         if (!refinePack.refineServices?.[map]) throw Error('目前城鎮沒有精煉服務');
         let confirmed = false;
+        const continuingTargets = new Map();
         while (true) {
           check();
           const { storage } = await partyApiJson('/api/storage');
           s = await read();
+          for (const [uid, spec] of continuingTargets) {
+            const item = s.inventory.find(x => x.uid === uid);
+            if (!item || refineSpecKey(item) !== spec || !refineFilterMatch(item, filters, refineWornSet(s))) {
+              throw Error('待續煉裝備已變動，已停止');
+            }
+          }
+          filters.continuingUids = new Set(continuingTargets.keys());
           const batch = supplyPlan(refinePack, storage, s, opts.id, opts.min, opts.max, opts.target, opts.enriched, null, opts.source, filters);
           if (!batch) {
             const reason = supplyDiagnose(refinePack, storage, s, opts.id, opts.min, opts.max, opts.target, opts.enriched, opts.source, filters);
@@ -3574,7 +3708,7 @@
           }
           // 先以目前背包預檢所有即將處理的規格群組是否會與原版 scope='same' 衝突（避免白領倉）。
           const wornSet = refineWornSet(s);
-          for (const g of batch.groups) {
+          for (const g of opts.mode === 'one' ? [] : batch.groups) {
             const existingInGroup = g.items.filter(x => batch.existing.includes(x));
             const existingUids = new Set(existingInGroup.map(x => x.uid));
             const specConflicts = (s.inventory || []).filter(x =>
@@ -3593,8 +3727,11 @@
             const specSummary = batch.groups.map(g => `${g.label} ×${g.items.length}`).join('；');
             const feeNote = batch.picks.length ? '（領倉另計費）' : '';
             const partialNote = batch.partial ? '（依負重與庫存分批自動補料）' : '';
-            const sourceLabel = opts.source === 'backpack' ? '批量精煉身上裝備 ' : '循環領取並批量精煉 ';
-            if (!confirm(`${sourceLabel}${refinePack.items.get(opts.id).name} 衝到 +${opts.target}。\n本批共 ${batch.equipment.length} 件（${specSummary}），需 ${ore}、最多 ${batch.price} Zeny${feeNote}${partialNote}。超過安全值可能損壞。繼續？`)) return;
+            const method = opts.mode === 'one' ? '逐件' : '批量';
+            const sourceLabel = opts.source === 'backpack' ? method+'精煉身上裝備 ' : '循環領取並'+method+'精煉 ';
+            if (!confirm(`${sourceLabel}${refinePack.items.get(opts.id).name} 衝到 +${opts.target}。\n本批共 ${batch.equipment.length} 件（${specSummary}），需 ${ore}、最多 ${batch.price} Zeny${feeNote}${partialNote}。超過安全值可能損壞。繼續？`)) {
+              session.stop = true; status('已取消精煉'); return;
+            }
             confirmed = true;
           }
           const before = new Set(s.inventory.map(x => x.uid));
@@ -3612,7 +3749,11 @@
             if (s.inventory.filter(x => x.itemId === id).reduce((a, x) => a + x.qty, 0) < n) throw Error('材料尚未入帳');
           }
 
-          const groups = groupRefineItems(fresh, refinePack);
+          const groups = opts.mode === 'one'
+            ? fresh.map(item => ({label: refineSpecLabel(item, refinePack), items: [item]}))
+            : groupRefineItems(fresh, refinePack);
+          if (batch.partial) for (const item of fresh) continuingTargets.set(item.uid, refineSpecKey(item));
+          let replenishNeeded = false;
           for (const group of groups) {
             const groupUids = new Set(group.items.map(x => x.uid));
             while (true) {
@@ -3620,12 +3761,14 @@
               const activeItems = s.inventory.filter(x => groupUids.has(x.uid) && (x.refine || 0) < opts.target)
                 .sort((a, b) => (b.refine || 0) - (a.refine || 0) || a.uid - b.uid);
               if (!activeItems.length) break;
-              const { anchor, conflicts } = findRefineBatchConflicts(s, activeItems, { ...opts, ...filters });
+              const { anchor, conflicts } = opts.mode === 'one'
+                ? {anchor: activeItems[0], conflicts: []}
+                : findRefineBatchConflicts(s, activeItems, { ...opts, ...filters });
               if (conflicts.length) {
                 throw Error(`原生批量會額外納入未選裝備（${group.label}）：${formatRefineConflicts(conflicts, refinePack, refineWornSet(s))}；已停止該組`);
               }
               const beforeActive = new Map(activeItems.map(x => [x.uid, x.refine || 0]));
-              const { snapshot, refineTo } = await commandRaw(supplyRefineCommand(anchor, { ...opts, ...filters, scope: 'same' }, s));
+              const { snapshot, refineTo } = await commandRaw(supplyRefineCommand(anchor, { ...opts, ...filters, scope: opts.mode || 'same' }, s));
               s = snapshot;
 
               let left = 0, stepBroken = 0, stepReached = 0, stepSuccess = 0;
@@ -3640,26 +3783,40 @@
                 }
               }
               if (refineTo) {
+                if (refineTo.target !== opts.target || !['done','cap','material','zeny','broke','error'].includes(refineTo.stop) ||
+                    ![refineTo.attempts,refineTo.success,refineTo.broken,refineTo.reached,refineTo.left]
+                      .every(n => Number.isSafeInteger(n) && n >= 0) ||
+                    refineTo.success > refineTo.attempts || refineTo.broken !== stepBroken ||
+                    refineTo.reached !== stepReached || refineTo.left !== left) {
+                  throw Error('原版精煉回報與裝備結果不符，請核對本批裝備');
+                }
                 totals.attempts += refineTo.attempts || 0;
                 totals.success += refineTo.success ?? stepSuccess;
                 totals.broken += refineTo.broken ?? stepBroken;
                 totals.reached += refineTo.reached ?? stepReached;
                 if (Number.isInteger(refineTo.left)) left = refineTo.left;
               } else {
+                if (stepBroken) throw Error('缺少原版損壞回報，請核對本批裝備');
                 totals.success += stepSuccess;
                 totals.broken += stepBroken;
                 totals.reached += stepReached;
               }
               count += stepReached + stepBroken;
+              for (const uid of continuingTargets.keys()) {
+                const item = s.inventory.find(x => x.uid === uid);
+                if (!item || (item.refine || 0) >= opts.target) continuingTargets.delete(uid);
+              }
               status(`批量精煉｜${summaryText(left)}`);
 
               if (refineTo?.stop === 'cap') {
+                if (stepSuccess + stepBroken === 0) throw Error('批量上限回報未確認進度，已停止');
                 check();
                 continue;
               }
               if (refineTo?.stop === 'material') {
                 if (opts.source === 'backpack' && batch.partial && left > 0) {
                   check();
+                  replenishNeeded = true;
                   break;
                 }
                 throw Error(`材料不足（${refineTo.reason || '礦石已用完'}）｜${summaryText(left)}`);
@@ -3671,18 +3828,22 @@
               check();
               break;
             }
+            if (replenishNeeded) break;
           }
         }
       }
-      if (!confirm('神工匠精煉 ' + opts.uids.length + ' 件武器，失敗可能損壞裝備與插卡。繼續？')) return;
-      const queue = [...opts.uids];
+      if (!confirm('神工匠精煉 ' + opts.uids.length + ' 件武器，失敗可能損壞裝備與插卡。繼續？')) {
+        session.stop = true; status('已取消精煉'); return;
+      }
+      const queue = [...new Set(opts.uids)], finished = new Set();
       while (queue.length) {
         const uid = queue.shift(), item = s.inventory.find(x => x.uid === uid);
+        if (finished.has(uid)) continue;
         if (!item || item.locked || item.broken || item.unidentified) throw Error('選取武器已變動');
         const level = item.refine || 0, ability = s.character.skills?.WS_WEAPONREFINE || 0;
         if (level >= opts.target || level >= ability) continue;
         const def = refinePack.items.get(item.itemId), ore = refineSteps(refinePack, item.itemId)[level]?.material;
-        if (def?.weaponType == null || !ore || !(s.character.sp >= 5)) throw Error('技能、SP 或材料規則不足');
+        if (def?.weaponType == null || !ore) throw Error('技能或材料規則不足');
         const qty = () => s.inventory.filter(x => x.itemId === ore).reduce((n, x) => n + x.qty, 0);
         if (!qty() && opts.restock) {
           const { storage } = await partyApiJson('/api/storage'); s = await read();
@@ -3690,21 +3851,66 @@
           if (plan?.picks.length) s = await command({ type: 'storageWithdraw', items: plan.picks });
         }
         if (!qty()) throw Error('精煉材料不足');
-        const before = qty(), sp = s.character.sp;
-        s = await command({ type: 'refine', uid, skill: true });
+        const expectedSpec = refineSpecKey(item);
+        const receipt = await commandRaw({ type: 'refine', uid, skill: true });
+        const before = receipt.quantitiesBefore.get(ore) || 0;
+        s = receipt.snapshot;
+        let outcome = classifySkillRefine(s, uid, expectedSpec, level, ore, before, receipt.direct);
+        for (let attempt = 0; outcome === 'unknown' && attempt < 3; attempt++) {
+          check();
+          await sleep(150);
+          check();
+          s = await read();
+          outcome = classifySkillRefine(s, uid, expectedSpec, level, ore, before, false);
+        }
         const result = s.inventory.find(x => x.uid === uid);
-        if (result && result.refine === level + 1) {
+        if (outcome === 'success') {
+          totals.success++;
           if (opts.repeat && result.refine < opts.target) queue.push(uid);
         } else {
-          if (!(qty() < before && s.character.sp <= sp - 5) || (result && (result.refine || 0) > level)) throw Error('精煉結果不明');
+          if (outcome === 'unknown') throw Error('精煉結果不明 · 未能確認指令回應、目標 UID 與材料消耗，已停止且不重送');
+          finished.add(uid);
+          if (outcome === 'broken') totals.broken++;
           if (!opts.keepGoing) throw Error('武器精煉失敗');
         }
-        status('已處理 ' + (++count) + ' 次');
+        status('已處理 ' + (++count) + ' 次 · 成功 '+totals.success+'、損壞 '+totals.broken);
+        check();
       }
+    } catch (error) {
+      session.stop = true;
+      status('已停止 · '+error.message+' · '+summaryText());
+      throw error;
     } finally {
       document.removeEventListener('visibilitychange', halt);
+      if (typeof window !== 'undefined') window.removeEventListener('pagehide', leave);
       supplySession = null;
+      if (refineProgress?.actor === actor && !session.stop) {
+        const message = refineProgress.message.replace(/^背景續煉中 · /,'');
+        refineProgress.message = message.startsWith('已完成') ? message : '已完成 · '+message;
+      }
+      if (typeof document.querySelector === 'function') syncRefineProgress();
     }
+  }
+
+  function beginSupplyRun(context, options, status) {
+    if (!context || hasActiveOperation()) throw Error('其他操作進行中');
+    if (!options.background) return supplyRun(context, options, status);
+    // The background promise owns the work. Its completion never retains a detached panel.
+    void supplyRun(context, options, null).catch(error => {
+      if (typeof log === 'function') log('refine', '背景精煉已停止', error.message);
+    });
+  }
+
+  function classifySkillRefine(snapshot, uid, spec, level, ore, before, direct) {
+    const current = snapshot.inventory.find(item => item.uid === uid);
+    const quantity = snapshot.inventory.filter(item => item.itemId === ore).reduce((sum,item) => sum + item.qty,0);
+    if (current && refineSpecKey(current) !== spec) return 'unknown';
+    if (current && current.refine === level + 1) return 'success';
+    // A successful command's complete snapshot and consumed ore identify a destroyed UID.
+    // Later generic reads cannot prove where a missing item went.
+    if (!current && direct && quantity < before) return 'broken';
+    if (current && (current.refine || 0) <= level && quantity < before) return 'failed';
+    return 'unknown';
   }
   function mountSupplyControls() {
     if(document.hidden || !document.querySelector('input[aria-label="搜尋物品"]')) return;
@@ -3730,6 +3936,37 @@
       const get=k=>panel.querySelector('[data-'+k+']');
       const status=msg=>{panel.querySelector('[role=status]').textContent=msg;};
       const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message);}};
+      const preferences = readRefinePreferences(state.activeCharId);
+      const mode = document.createElement('select');
+      mode.setAttribute('aria-label','精煉處理方式');
+      mode.append(new Option('原生批量','same'),new Option('逐件精煉','one'));
+      mode.value = preferences.mode;
+      const background = document.createElement('input');
+      background.type='checkbox'; background.checked=preferences.background;
+      background.dataset.roiRefineBackground='';
+      const backgroundLabel=document.createElement('label');
+      backgroundLabel.append(background,'背景續煉');
+      const operationRow=document.createElement('div');
+      operationRow.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:5px;';
+      operationRow.append(mode,backgroundLabel);
+      get('row-run').before(operationRow);
+      const savePreferences=()=>{
+        if (panel.dataset.actor !== String(state.activeCharId)) return;
+        if (supplySession) {
+          mode.value=preferences.mode;
+          background.checked=preferences.background;
+          status('精煉進行中，請先停止再變更執行方式');
+          return;
+        }
+        try {
+          saveRefinePreferences(state.activeCharId,{mode:mode.value,background:background.checked});
+          preferences.mode=mode.value;preferences.background=background.checked;
+        } catch(error) {
+          mode.value=preferences.mode;background.checked=preferences.background;
+          status('偏好儲存失敗 · '+error.message);
+        }
+      };
+      mode.onchange=savePreferences;background.onchange=savePreferences;
       const source = document.createElement('select');
       source.setAttribute('aria-label', '裝備來源');
       source.append(new Option('倉庫裝備', 'warehouse'), new Option('身上裝備（背包與已穿戴）', 'backpack'));
@@ -3824,9 +4061,9 @@
       };
       get('stop').onclick=()=>{if(supplySession)supplySession.stop=true;};
       get('start').onclick=invoke(async()=>{
-        const opts={source:source.value,id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked,...readFilters()};
+        const opts={mode:mode.value,background:background.checked,source:source.value,id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked,...readFilters()};
         if(!opts.id || ![opts.min,opts.max,opts.target].every(Number.isInteger) || opts.target<1 || opts.target>10 || opts.min<0 || opts.max>9 || opts.max<opts.min || opts.min>=opts.target) throw Error('請先讀取裝備並確認精煉範圍');
-        await supplyRun(readBackpackContext(true),opts,status);
+        await beginSupplyRun(readBackpackContext(true),opts,status);
       });
       panel.showSmith=async uid=>{
         refinePack=await loadLootPack();
@@ -3848,11 +4085,12 @@
           const mode=get('mode').value, target=mode==='target'?+get('sgoal').value:skill;
           const uids=mode==='single'?[uid]:[...list.querySelectorAll('input:checked')].map(el=>+el.value);
           if(!uids.length || !Number.isInteger(target)||target<1||target>skill)throw Error('請確認武器與技能可達目標');
-          await supplyRun(readBackpackContext(true),{skill:true,uids,target,repeat:mode==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
+          await beginSupplyRun(readBackpackContext(true),{skill:true,background:background.checked,uids,target,repeat:mode==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
         });
       };
     }
     const skill=b.s.character.skills?.WS_WEAPONREFINE || 0;
+    syncRefineProgress();
     for(const r of b.rows){
       const container=b.modern?r.row:r.row.firstElementChild;
       if(!container)continue;
@@ -5028,7 +5266,7 @@
       <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ RO Idle v3.5.9</span>
+          <span style="white-space:nowrap;">⚡ RO Idle v3.5.10</span>
           <button id="ro-min-btn" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs">
@@ -5388,6 +5626,7 @@
         words: state.customProtectWords,
         wh: { marks: state.whMarks, autoLocks: state.whAutoLocks, pins: state.whPins },
         priceOptions,
+        refineProfiles: readValidatedSetting(refineProfileKey, validateRefineProfiles, {}),
         favs: [...mktFavs]
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -6146,7 +6385,7 @@
   let lastRouterAt = 0;
   function runPageRouter() {
     lastRouterAt = Date.now();
-    refreshRareHelper();
+    readFiberForUi(refreshRareHelper);
     const refreshAnnotations = !document.hidden || hasActiveOperation();
     if (refreshAnnotations && document.querySelector('table.xp-table')) alignAndColorizeNativeMarkets();
     const legends = [...document.querySelectorAll('fieldset > legend')].map((l) => clean(l.textContent));
@@ -6154,13 +6393,14 @@
       document.querySelector([lootItemGroupSelector, lootOpenKoreSelector, monsterSelectSelector].join(',')) ||
       rareKnownRoots.size > 0 ||
       legends.some((t) => /^必撿稀有掉落/.test(t))
-    ) mountSettingsTools();
-    mountSupplyControls();
-    syncPartyMoveBar();
-    if (legends.some((t) => /^倉庫/.test(t))) { refreshWarehouse(); refreshWarehouseBoxOpener(); }
-    if (legends.some((t) => /的攤位/.test(t)) || mktPanel.isConnected || townResultsTable) syncMktMount();
-    if (refreshAnnotations) annotateAllRefinedEquipment();
+    ) readFiberForUi(mountSettingsTools);
+    readFiberForUi(mountSupplyControls);
+    readFiberForUi(syncPartyMoveBar);
+    if (legends.some((t) => /^倉庫/.test(t))) { readFiberForUi(refreshWarehouse); readFiberForUi(refreshWarehouseBoxOpener); }
+    if (legends.some((t) => /的攤位/.test(t)) || mktPanel.isConnected || townResultsTable) readFiberForUi(syncMktMount);
+    if (refreshAnnotations) readFiberForUi(annotateAllRefinedEquipment);
     syncHudSettings();
+    syncRefineProgress();
     mvpRadar?.syncFromStats();
     hudYield?.();
   }
@@ -6181,6 +6421,7 @@
     for (const r of records) {
       const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
       if (!el || !el.isConnected || el.closest('#ro-helper-hud,#roi-helper-mvp-panel,#roi-item-hover-tooltip,[data-roi-market-browser],[data-ro-wh-bar],[data-roi-wh-open-box],[data-roi-wh-box-dialog],[data-ro-rare-helper],[data-roi-settings-tools],[data-roi-supply],[data-roi-price-search],[data-roi-upper-fold],[data-roi-party-move-bar],[data-roi-party-move-dialog]')) continue;
+      invalidateRareRoots(r);
       if (r.type === 'attributes' && !el.matches('fieldset') && !el.querySelector('fieldset') &&
           !el.matches(hudSkillControls) && !el.querySelector(hudSkillControls) &&
           !el.matches('[role="tabpanel"][aria-label="道具"]') && !el.querySelector('[role="tabpanel"][aria-label="道具"]')) continue;
