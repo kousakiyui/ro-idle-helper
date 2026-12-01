@@ -116,6 +116,11 @@ async function partialContinuation(){
   await skill({outcome:'missingDirect',background:true});
   await native('same');await native('one');await native('same',true);
   await partialContinuation();
+  const cancelled=fixture();
+  cancelled.context.confirm=()=>false;
+  await cancelled.context.supplyRun({s:cancelled.s,host:cancelled.host},{id:10,min:0,max:0,target:1,source:'backpack'},()=>{});
+  assert.match(vm.runInContext('refineProgress.message',cancelled.context),/已取消/);
+  assert.equal(cancelled.sent.length,0);
   const f=fixture(),c=f.context;
   assert.equal(c.readRefinePreferences(1).background,false);
   c.saveRefinePreferences(1,{mode:'one',background:true});

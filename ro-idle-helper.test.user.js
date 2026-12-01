@@ -3683,6 +3683,7 @@
     const summaryText = (left = 0) =>
       `成功 ${totals.success}、損壞 ${totals.broken}、達標 ${totals.reached}` + (left > 0 ? `、剩餘 ${left} 件` : '');
     try {
+      status('正在準備精煉');
       let s = await read();
       if (!opts.skill) {
         if (!refinePack.refineServices?.[map]) throw Error('目前城鎮沒有精煉服務');
@@ -3728,7 +3729,9 @@
             const partialNote = batch.partial ? '（依負重與庫存分批自動補料）' : '';
             const method = opts.mode === 'one' ? '逐件' : '批量';
             const sourceLabel = opts.source === 'backpack' ? method+'精煉身上裝備 ' : '循環領取並'+method+'精煉 ';
-            if (!confirm(`${sourceLabel}${refinePack.items.get(opts.id).name} 衝到 +${opts.target}。\n本批共 ${batch.equipment.length} 件（${specSummary}），需 ${ore}、最多 ${batch.price} Zeny${feeNote}${partialNote}。超過安全值可能損壞。繼續？`)) return;
+            if (!confirm(`${sourceLabel}${refinePack.items.get(opts.id).name} 衝到 +${opts.target}。\n本批共 ${batch.equipment.length} 件（${specSummary}），需 ${ore}、最多 ${batch.price} Zeny${feeNote}${partialNote}。超過安全值可能損壞。繼續？`)) {
+              session.stop = true; status('已取消精煉'); return;
+            }
             confirmed = true;
           }
           const before = new Set(s.inventory.map(x => x.uid));
@@ -3829,7 +3832,9 @@
           }
         }
       }
-      if (!confirm('神工匠精煉 ' + opts.uids.length + ' 件武器，失敗可能損壞裝備與插卡。繼續？')) return;
+      if (!confirm('神工匠精煉 ' + opts.uids.length + ' 件武器，失敗可能損壞裝備與插卡。繼續？')) {
+        session.stop = true; status('已取消精煉'); return;
+      }
       const queue = [...new Set(opts.uids)], finished = new Set();
       while (queue.length) {
         const uid = queue.shift(), item = s.inventory.find(x => x.uid === uid);
@@ -3879,7 +3884,10 @@
       document.removeEventListener('visibilitychange', halt);
       if (typeof window !== 'undefined') window.removeEventListener('pagehide', leave);
       supplySession = null;
-      if (refineProgress?.actor === actor && !session.stop) refineProgress.message = '已完成 · '+refineProgress.message.replace(/^背景續煉中 · /,'');
+      if (refineProgress?.actor === actor && !session.stop) {
+        const message = refineProgress.message.replace(/^背景續煉中 · /,'');
+        refineProgress.message = message.startsWith('已完成') ? message : '已完成 · '+message;
+      }
       if (typeof document.querySelector === 'function') syncRefineProgress();
     }
   }
