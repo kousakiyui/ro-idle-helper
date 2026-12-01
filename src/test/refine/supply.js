@@ -238,6 +238,78 @@
     }
     return best;
   }
+  function skillRestockNeeds(pack, s, queue, finished, opts) {
+    const needs = new Map();
+    const ability = s.character.skills?.WS_WEAPONREFINE || 0;
+    for (const uid of queue) {
+      if (finished.has(uid)) continue;
+      const item = (s.inventory || []).find(x => x.uid === uid);
+      if (!item || item.locked || item.broken || item.unidentified) continue;
+      const def = pack.items.get(item.itemId);
+      if (def?.weaponType == null) continue;
+      const level = item.refine || 0;
+      const cap = opts.repeat ? Math.min(opts.target, ability) : Math.min(level + 1, opts.target, ability);
+      if (level >= cap) continue;
+      const steps = refineSteps(pack, item.itemId);
+      for (let lv = level; lv < cap; lv++) {
+        const oreId = steps[lv]?.material;
+        if (Number.isInteger(oreId)) needs.set(oreId, (needs.get(oreId) || 0) + 1);
+      }
+    }
+    const missing = new Map();
+    const inv = s.inventory || [];
+    for (const [oreId, count] of needs) {
+      const have = inv.filter(x => x.itemId === oreId).reduce((n, x) => n + x.qty, 0);
+      if (count > have) missing.set(oreId, count - have);
+    }
+    return missing;
+  }
+  function skillRestockPlan(pack, storage, s, queue, finished, opts, priorityOre = null) {
+    if (!Number.isFinite(s.weight) || s.weight < 0 || !(s.derived?.weightMax > 0) || s.activity === 'dead') throw Error('無法核對負重或活動狀態');
+    const missing = skillRestockNeeds(pack, s, queue, finished, opts);
+    if (!missing.size) return { picks: [], missing };
+    const fee = storage.fees?.[s.mapId];
+    if (!Number.isFinite(fee) || fee < 0 || fee > s.character.zeny) return null;
+    const rows = storage.items || [], inv = s.inventory || [];
+    const weight = item => {
+      const w = pack.items.get(item)?.weight;
+      if (!Number.isFinite(w) || w < 0) throw Error('缺少物品重量');
+      return Math.round(w * 10);
+    };
+    const entries = [...missing.entries()];
+    if (priorityOre != null) {
+      entries.sort((a, b) => (a[0] === priorityOre ? -1 : b[0] === priorityOre ? 1 : 0));
+    }
+    let units = Math.round(s.weight * 10), slots = inv.length;
+    const limitUnits = s.derived.weightMax * 9;
+    const stacks = new Set(inv.map(x => JSON.stringify([x.itemId, !!x.locked, !!x.bound, x.expiresWallMs ?? 0])));
+    const picks = [];
+    for (const [oreId, lack] of entries) {
+      const w = weight(oreId);
+      let left = lack;
+      for (const x of rows) {
+        if (left <= 0 || picks.length >= 100) break;
+        if (x.itemId !== oreId || x.locked || !Number.isSafeInteger(x.sid) || x.sid <= 0 || !Number.isSafeInteger(x.qty) || x.qty <= 0) continue;
+        const key = JSON.stringify([oreId, false, !!x.bound, x.expiresWallMs ?? 0]);
+        const needNewSlot = !stacks.has(key);
+        if (needNewSlot && slots + 1 > 100) continue;
+        let maxTake = Math.min(left, x.qty);
+        if (w > 0) {
+          const room = limitUnits - units;
+          if (room <= 0) break;
+          let byWeight = Math.floor(room / w);
+          while (byWeight > 0 && !(units + byWeight * w < limitUnits)) byWeight--;
+          maxTake = Math.min(maxTake, byWeight);
+        }
+        if (maxTake <= 0) break;
+        picks.push({ sid: x.sid, qty: maxTake });
+        if (needNewSlot) { stacks.add(key); slots++; }
+        units += maxTake * w;
+        left -= maxTake;
+      }
+    }
+    return picks.length ? { picks, missing } : null;
+  }
   function supplyDiagnose(pack, storage, s, id, min, max, target, enriched, source = 'warehouse', filters = {}) {
     const inv = s.inventory || [], rows = storage.items || [], wornSet = refineWornSet(s);
     const steps = refineSteps(pack, id);
@@ -307,7 +379,8 @@
     const leave = () => { session.pageLeft = true; session.stop = true; };
     document.addEventListener('visibilitychange', halt);
     if (typeof window !== 'undefined') window.addEventListener('pagehide', leave);
-    let view, sentAt = -Infinity;
+    let view, sentAt = -Infinity, lastDirect = false;
+    const minCommandGapMs = 350;
     const check = () => {
       if (!actor || session.stop || session.pageLeft || (!session.background && (document.hidden || !foregroundHost.isConnected)) ||
           epoch !== refineIdentityEpoch || actor !== Number(state.activeCharId)) throw Error('角色、頁面已切換或已停止');
@@ -330,11 +403,13 @@
           .sort((a,b) => a[0] - b[0]).map(item => JSON.stringify(item)).join('|');
       };
       const signature = targetBefore ? targetSignature(beforeWait) : null;
-      await sleep(Math.max(0, 1000 - performance.now() + sentAt));
+      const waitStarted = performance.now();
+      await sleep(Math.max(0, minCommandGapMs - waitStarted + sentAt));
       check();
-      // A hidden browser may suspend the delay for much longer. Read authoritative state
-      // after waking and before using the expected command revision.
-      const ready = await read();
+      const sleptMs = performance.now() - waitStarted;
+      // 首發指令、背景分頁、未取得直接快照或休眠逾時時重讀權威狀態；前景連續敲裝可沿用剛回傳的快照以減少請求數並避免觸發限流。
+      const needPreflightRead = sentAt === -Infinity || !lastDirect || document.hidden || sleptMs > 1200;
+      const ready = needPreflightRead ? await read() : view.snapshot;
       if (cmd.type === 'storageWithdraw') {
         if (ready.weight > beforeWait.weight || ready.inventory.length > beforeWait.inventory.length) {
           throw Error('領倉前背包容量已變動，請重新計算本批');
@@ -351,10 +426,14 @@
       try {
         res = await partyCommand(actor, cmd, view.commandRevision);
       } catch (error) {
+        if (error?.status === 429 || error?.code === 'RATE_LIMITED') {
+          throw Error(phase + '觸發系統頻率限制，已停止以避免警示');
+        }
         throw Error(phase + '失敗 · ' + error.message + '；請核對背包與倉庫後再啟動');
       }
       // 已送出的伺服器批量必須等待並確認回應結果；切角／停止／隱藏改於記錄本批結果後中止下一批。
       const direct = Boolean(res.view?.characterId && res.view?.snapshot);
+      lastDirect = direct;
       const snapshot = !direct
         ? await read(false)
         : accept(res.view, false);
@@ -532,6 +611,16 @@
         session.stop = true; status('已取消精煉'); return;
       }
       const queue = [...new Set(opts.uids)], finished = new Set();
+      const restockAll = async (priorityOre = null) => {
+        if (!opts.restock) return;
+        const missing = skillRestockNeeds(refinePack, s, queue, finished, opts);
+        if (!missing.size) return;
+        const { storage } = await partyApiJson('/api/storage');
+        s = await read();
+        const plan = skillRestockPlan(refinePack, storage, s, queue, finished, opts, priorityOre);
+        if (plan?.picks.length) s = await command({ type: 'storageWithdraw', items: plan.picks });
+      };
+      await restockAll();
       while (queue.length) {
         let pickIndex = 0;
         if (opts.repeat && queue.length > 1) {
@@ -552,7 +641,7 @@
         const qty = () => s.inventory.filter(x => x.itemId === ore).reduce((n, x) => n + x.qty, 0);
         if (!qty() && opts.restock) {
           const { storage } = await partyApiJson('/api/storage'); s = await read();
-          const plan = supplyPlan(refinePack, storage, s, item.itemId, 0, 0, 1, false, ore);
+          const plan = skillRestockPlan(refinePack, storage, s, [uid, ...queue], finished, opts, ore);
           if (plan?.picks.length) s = await command({ type: 'storageWithdraw', items: plan.picks });
         }
         if (!qty()) throw Error('精煉材料不足');

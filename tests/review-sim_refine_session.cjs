@@ -121,6 +121,8 @@ async function partialContinuation(){
     const bf=fixture(), bc=bf.context, bs=bf.s;
     bs.inventory.find(x=>x.uid===10).refine=1;
     bs.inventory.find(x=>x.uid===11).refine=0;
+    const gaps=[];
+    bc.sleep=async ms=>{gaps.push(ms);};
     bc.partyCommand=async(_,cmd)=>{
       bf.sent.push(cmd);
       const item=bs.inventory.find(x=>x.uid===cmd.uid);
@@ -131,6 +133,76 @@ async function partialContinuation(){
     await bc.supplyRun({s:structuredClone(bs),host:bf.host},{skill:true,uids:[10,11],target:2,repeat:true,keepGoing:true},()=>{});
     assert.deepEqual(bf.sent.map(x=>x.uid),[11,10,11]);
     assert.ok(bs.inventory.filter(x=>x.itemId===10).every(x=>x.refine===2));
+    assert.ok(gaps.every(ms=>ms<=350),'command gap stays within 350ms');
+  }
+  // 神工匠一次領足目標所需礦石（不再每敲一次領一次）
+  {
+    const rf=fixture(), rc=rf.context, rs=rf.s;
+    rs.inventory=rs.inventory.filter(x=>x.itemId!==1);
+    rs.weight=2;
+    const storage={fees:{town:0},items:[{sid:9,itemId:1,qty:10}]};
+    rc.partyApiJson=async path=>path==='/api/storage'?{storage:structuredClone(storage)}:rf.view();
+    rc.partyCommand=async(_,cmd)=>{
+      rf.sent.push(cmd);
+      if(cmd.type==='storageWithdraw'){
+        const qty=cmd.items[0].qty;
+        storage.items[0].qty-=qty;
+        const ore=rs.inventory.find(x=>x.itemId===1);
+        if(ore)ore.qty+=qty; else rs.inventory.push({uid:200+rf.sent.length,itemId:1,qty});
+        rs.weight+=qty;
+        return {ok:true,view:rf.view()};
+      }
+      const item=rs.inventory.find(x=>x.uid===cmd.uid);
+      item.refine++;
+      const ore=rs.inventory.find(x=>x.itemId===1);
+      ore.qty--;rs.weight--;
+      if(ore.qty<=0)rs.inventory=rs.inventory.filter(x=>x!==ore);
+      return {ok:true,view:rf.view()};
+    };
+    await rc.supplyRun({s:structuredClone(rs),host:rf.host},{skill:true,uids:[10,11],target:2,repeat:true,restock:true,keepGoing:true},()=>{});
+    const withdraws=rf.sent.filter(x=>x.type==='storageWithdraw');
+    assert.equal(withdraws.length,1);
+    assert.equal(withdraws[0].items[0].qty,4);
+    assert.equal(rf.sent.filter(x=>x.type==='refine').length,4);
+    assert.ok(rs.inventory.filter(x=>x.itemId===10).every(x=>x.refine===2));
+  }
+  // 神工匠負重不足一次領滿時，依負重 < 90% 分批領滿續敲
+  {
+    const wf=fixture(), wc=wf.context, ws=wf.s;
+    ws.inventory=ws.inventory.filter(x=>x.itemId!==1);
+    ws.weight=87.5; // 90% 上限為 90，最多只能再背 2 顆重 1 的礦（89.5 < 90）
+    const storage={fees:{town:0},items:[{sid:9,itemId:1,qty:10}]};
+    wc.partyApiJson=async path=>path==='/api/storage'?{storage:structuredClone(storage)}:wf.view();
+    wc.partyCommand=async(_,cmd)=>{
+      wf.sent.push(cmd);
+      if(cmd.type==='storageWithdraw'){
+        const qty=cmd.items[0].qty;
+        storage.items[0].qty-=qty;
+        ws.inventory.push({uid:300+wf.sent.length,itemId:1,qty});
+        ws.weight+=qty;
+        assert.ok(ws.weight<90);
+        return {ok:true,view:wf.view()};
+      }
+      const item=ws.inventory.find(x=>x.uid===cmd.uid);
+      item.refine++;
+      const ore=ws.inventory.find(x=>x.itemId===1);
+      ore.qty--;ws.weight--;
+      if(ore.qty<=0)ws.inventory=ws.inventory.filter(x=>x!==ore);
+      return {ok:true,view:wf.view()};
+    };
+    await wc.supplyRun({s:structuredClone(ws),host:wf.host},{skill:true,uids:[10,11],target:2,repeat:true,restock:true,keepGoing:true},()=>{});
+    const withdraws=wf.sent.filter(x=>x.type==='storageWithdraw');
+    assert.deepEqual(withdraws.map(w=>w.items[0].qty),[2,2]);
+    assert.ok(ws.inventory.filter(x=>x.itemId===10).every(x=>x.refine===2));
+  }
+  // 遇 HTTP 429 立即安全停止並提示頻率限制
+  {
+    const lf=fixture(), lc=lf.context;
+    lc.partyCommand=async()=>{const err=Error('Too Many Requests');err.status=429;err.code='RATE_LIMITED';throw err;};
+    await assert.rejects(
+      lc.supplyRun({s:structuredClone(lf.s),host:lf.host},{skill:true,uids:[10],target:1,keepGoing:true},()=>{}),
+      /頻率限制/
+    );
   }
   const cancelled=fixture();
   cancelled.context.confirm=()=>false;
