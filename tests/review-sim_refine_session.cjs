@@ -116,6 +116,22 @@ async function partialContinuation(){
   await skill({outcome:'missingDirect',background:true});
   await native('same');await native('one');await native('same',true);
   await partialContinuation();
+  // 神工匠平均輪流衝目標：先拉齊最低精煉等級再輪流升至目標，不會各敲一次就停
+  {
+    const bf=fixture(), bc=bf.context, bs=bf.s;
+    bs.inventory.find(x=>x.uid===10).refine=1;
+    bs.inventory.find(x=>x.uid===11).refine=0;
+    bc.partyCommand=async(_,cmd)=>{
+      bf.sent.push(cmd);
+      const item=bs.inventory.find(x=>x.uid===cmd.uid);
+      item.refine++;
+      bs.inventory.find(x=>x.itemId===1).qty--;
+      return {ok:true,view:bf.view()};
+    };
+    await bc.supplyRun({s:structuredClone(bs),host:bf.host},{skill:true,uids:[10,11],target:2,repeat:true,keepGoing:true},()=>{});
+    assert.deepEqual(bf.sent.map(x=>x.uid),[11,10,11]);
+    assert.ok(bs.inventory.filter(x=>x.itemId===10).every(x=>x.refine===2));
+  }
   const cancelled=fixture();
   cancelled.context.confirm=()=>false;
   await cancelled.context.supplyRun({s:cancelled.s,host:cancelled.host},{id:10,min:0,max:0,target:1,source:'backpack'},()=>{});

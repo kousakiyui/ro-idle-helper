@@ -53,7 +53,7 @@
               '</div>' +
             '</div>' +
             '<div class="roi-rf-row">' +
-              '<label class="roi-rf-field"><span class="roi-rf-lbl">模式</span><select aria-label="技能模式" data-mode><option value="single">單件 +1</option><option value="round">所選輪流 +1</option><option value="target">所選衝到目標值</option></select></label>' +
+              '<label class="roi-rf-field"><span class="roi-rf-lbl">模式</span><select aria-label="技能模式" data-mode><option value="target">平均輪流衝目標</option><option value="round">所選各精煉 1 次即停</option><option value="single">單件 +1（僅一次）</option></select></label>' +
               '<label class="roi-rf-field"><span class="roi-rf-lbl">目標</span>+<input type="number" data-sgoal min="1" max="10" value="7"></label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-restock checked>背景補料</label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-continue checked>失敗繼續下一件</label>' +
@@ -189,9 +189,11 @@
         const total = list.querySelectorAll('input').length;
         const checked = list.querySelectorAll('input:checked').length;
         get('smith-count').textContent = total ? `已選 ${checked} / ${total} 件` : '';
-        get('sgoal').disabled = get('mode').value !== 'target';
       };
       get('mode').onchange = syncSmithControls;
+      get('sgoal').oninput = () => {
+        if (get('mode').value !== 'target') get('mode').value = 'target';
+      };
       get('smith-all').onclick = () => {
         for (const el of get('list').querySelectorAll('input')) el.checked = true;
         syncSmithControls();
@@ -213,6 +215,9 @@
         const items=current.s.inventory.filter(x=>!x.locked && !x.unidentified && !x.broken && refinePack.items.get(x.itemId)?.weaponType!=null && (x.refine||0)<skill);
         if(!items.some(x=>x.uid===uid))return;
         panel.open=true;get('smith').hidden=false;
+        const sgoal=get('sgoal');
+        sgoal.max=String(skill);
+        if(+sgoal.value>skill) sgoal.value=String(skill);
         const list=get('list');list.replaceChildren();
         for(const x of items) {
           const label=document.createElement('label'), cb=document.createElement('input');

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RO Idle 便利助手｜倉庫保護與跨城市場
 // @namespace    local.ro-idle.warehouse-helper
-// @version      3.5.11
+// @version      3.5.12
 // @description  整合倉庫保護、跨城查價、掛機設定、全裝備精煉傷害標記、露天懸浮完整數值與插卡檢視及角色收支統計與個人 MVP 時刻表。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -3831,12 +3831,24 @@
           }
         }
       }
-      if (!confirm('神工匠精煉 ' + opts.uids.length + ' 件武器，失敗可能損壞裝備與插卡。繼續？')) {
+      const smithDesc = opts.repeat
+        ? `神工匠平均輪流精煉 ${opts.uids.length} 件武器衝到 +${opts.target}`
+        : `神工匠精煉 ${opts.uids.length} 件武器（各 +1 次即停）`;
+      if (!confirm(smithDesc + '，失敗可能損壞裝備與插卡。繼續？')) {
         session.stop = true; status('已取消精煉'); return;
       }
       const queue = [...new Set(opts.uids)], finished = new Set();
       while (queue.length) {
-        const uid = queue.shift(), item = s.inventory.find(x => x.uid === uid);
+        let pickIndex = 0;
+        if (opts.repeat && queue.length > 1) {
+          let minRefine = Infinity;
+          for (let i = 0; i < queue.length; i++) {
+            const candidate = s.inventory.find(x => x.uid === queue[i]);
+            const lv = candidate ? (candidate.refine || 0) : -1;
+            if (lv < minRefine) { minRefine = lv; pickIndex = i; }
+          }
+        }
+        const [uid] = queue.splice(pickIndex, 1), item = s.inventory.find(x => x.uid === uid);
         if (finished.has(uid)) continue;
         if (!item || item.locked || item.broken || item.unidentified) throw Error('選取武器已變動');
         const level = item.refine || 0, ability = s.character.skills?.WS_WEAPONREFINE || 0;
@@ -3966,7 +3978,7 @@
               '</div>' +
             '</div>' +
             '<div class="roi-rf-row">' +
-              '<label class="roi-rf-field"><span class="roi-rf-lbl">模式</span><select aria-label="技能模式" data-mode><option value="single">單件 +1</option><option value="round">所選輪流 +1</option><option value="target">所選衝到目標值</option></select></label>' +
+              '<label class="roi-rf-field"><span class="roi-rf-lbl">模式</span><select aria-label="技能模式" data-mode><option value="target">平均輪流衝目標</option><option value="round">所選各精煉 1 次即停</option><option value="single">單件 +1（僅一次）</option></select></label>' +
               '<label class="roi-rf-field"><span class="roi-rf-lbl">目標</span>+<input type="number" data-sgoal min="1" max="10" value="7"></label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-restock checked>背景補料</label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-continue checked>失敗繼續下一件</label>' +
@@ -4102,9 +4114,11 @@
         const total = list.querySelectorAll('input').length;
         const checked = list.querySelectorAll('input:checked').length;
         get('smith-count').textContent = total ? `已選 ${checked} / ${total} 件` : '';
-        get('sgoal').disabled = get('mode').value !== 'target';
       };
       get('mode').onchange = syncSmithControls;
+      get('sgoal').oninput = () => {
+        if (get('mode').value !== 'target') get('mode').value = 'target';
+      };
       get('smith-all').onclick = () => {
         for (const el of get('list').querySelectorAll('input')) el.checked = true;
         syncSmithControls();
@@ -4126,6 +4140,9 @@
         const items=current.s.inventory.filter(x=>!x.locked && !x.unidentified && !x.broken && refinePack.items.get(x.itemId)?.weaponType!=null && (x.refine||0)<skill);
         if(!items.some(x=>x.uid===uid))return;
         panel.open=true;get('smith').hidden=false;
+        const sgoal=get('sgoal');
+        sgoal.max=String(skill);
+        if(+sgoal.value>skill) sgoal.value=String(skill);
         const list=get('list');list.replaceChildren();
         for(const x of items) {
           const label=document.createElement('label'), cb=document.createElement('input');
@@ -5371,7 +5388,7 @@
       <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ RO Idle v3.5.11</span>
+          <span style="white-space:nowrap;">⚡ RO Idle v3.5.12</span>
           <button id="ro-min-btn" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs">

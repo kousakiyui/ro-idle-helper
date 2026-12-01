@@ -525,12 +525,24 @@
           }
         }
       }
-      if (!confirm('神工匠精煉 ' + opts.uids.length + ' 件武器，失敗可能損壞裝備與插卡。繼續？')) {
+      const smithDesc = opts.repeat
+        ? `神工匠平均輪流精煉 ${opts.uids.length} 件武器衝到 +${opts.target}`
+        : `神工匠精煉 ${opts.uids.length} 件武器（各 +1 次即停）`;
+      if (!confirm(smithDesc + '，失敗可能損壞裝備與插卡。繼續？')) {
         session.stop = true; status('已取消精煉'); return;
       }
       const queue = [...new Set(opts.uids)], finished = new Set();
       while (queue.length) {
-        const uid = queue.shift(), item = s.inventory.find(x => x.uid === uid);
+        let pickIndex = 0;
+        if (opts.repeat && queue.length > 1) {
+          let minRefine = Infinity;
+          for (let i = 0; i < queue.length; i++) {
+            const candidate = s.inventory.find(x => x.uid === queue[i]);
+            const lv = candidate ? (candidate.refine || 0) : -1;
+            if (lv < minRefine) { minRefine = lv; pickIndex = i; }
+          }
+        }
+        const [uid] = queue.splice(pickIndex, 1), item = s.inventory.find(x => x.uid === uid);
         if (finished.has(uid)) continue;
         if (!item || item.locked || item.broken || item.unidentified) throw Error('選取武器已變動');
         const level = item.refine || 0, ability = s.character.skills?.WS_WEAPONREFINE || 0;
