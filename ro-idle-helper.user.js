@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RO Idle 便利助手｜倉庫保護與跨城市場
 // @namespace    local.ro-idle.warehouse-helper
-// @version      3.5.10
+// @version      3.5.11
 // @description  整合倉庫保護、跨城查價、掛機設定、全裝備精煉傷害標記、露天懸浮完整數值與插卡檢視及角色收支統計與個人 MVP 時刻表。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -3346,10 +3346,9 @@
     if (!box) {
       box = document.createElement('div');
       box.dataset.roiRefineProgress = '';
-      box.style.cssText = 'padding:6px;font-size:11px;color:var(--roi-info);';
       const text = document.createElement('span'), stop = document.createElement('button');
       text.setAttribute('role', 'status');
-      stop.type = 'button'; stop.className = 'xp-btn small'; stop.textContent = '停止精煉';
+      stop.type = 'button'; stop.className = 'roi-btn roi-btn-danger roi-rf-btn'; stop.textContent = '停止精煉';
       stop.onclick = () => {
         if (supplySession?.actor === Number(state.activeCharId)) supplySession.stop = true;
       };
@@ -3922,34 +3921,80 @@
       panel=document.createElement('details');
       panel.dataset.roiSupply='';
       panel.dataset.actor=String(state.activeCharId);
-      panel.className='xp-sunken';
-      panel.style.cssText='padding:6px 8px;margin-bottom:6px;';
-      panel.innerHTML='<summary style="cursor:pointer;font-weight:bold;"></summary><div data-row-pick style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;"><label style="display:inline-flex;align-items:center;gap:4px;">裝備 <select data-item></select></label><button type="button" data-load>讀取倉庫</button><span data-preview style="font-size:11.5px;color:var(--roi-muted);"></span></div><div data-row-run style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:5px;"><label>起始 +<input data-min type="number" min="0" max="9" value="0" size="2"></label> ～ <input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9"><label>目標 +<input data-target type="number" min="1" max="10" value="6"></label><label><input type="checkbox" data-rich>安全值以上用濃縮礦</label><button type="button" data-start>領料並精煉</button><button type="button" data-stop>停止</button></div><div data-filters style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px;font-size:12px;"><span style="color:var(--roi-muted);">納入條件：</span><label><input type="checkbox" data-worn>包含已穿戴</label><label><input type="checkbox" data-bound>包含綁定</label><label><input type="checkbox" data-cards>包含插卡</label><label><input type="checkbox" data-forged>包含鍛造</label></div><div data-smith hidden style="margin-top:6px;"><b>神工匠武器精練</b> <select aria-label="技能模式" data-mode><option value="single">單件 +1</option><option value="round">所選輪流 +1</option><option value="target">所選衝到目標值</option></select> <label>目標 +<input type="number" data-sgoal min="1" max="10" value="7"></label> <label><input type="checkbox" data-restock checked>背景補料</label> <label><input type="checkbox" data-continue checked>失敗繼續下一件</label> <div data-list></div><button type="button" data-forge>開始技能精練</button></div><div role="status" style="margin-top:5px;font-size:12px;color:var(--roi-info);"></div>';
+      panel.innerHTML=
+        '<summary></summary>' +
+        '<div class="roi-rf-body">' +
+          '<section class="roi-rf-section" data-general>' +
+            '<div class="roi-rf-head">' +
+              '<span class="roi-rf-title">裝備精煉</span>' +
+              '<div class="roi-rf-head-meta"><span class="roi-rf-badge" data-preview></span></div>' +
+            '</div>' +
+            '<div class="roi-rf-row" data-row-pick>' +
+              '<select aria-label="裝備來源" data-source><option value="warehouse">倉庫裝備</option><option value="backpack">身上裝備（背包與已穿戴）</option></select>' +
+              '<input type="search" data-search placeholder="搜尋裝備名稱或 ID" aria-label="搜尋精煉裝備">' +
+              '<div class="roi-rf-item-box"><img class="roi-rf-icon" width="24" height="24" alt="" hidden><select data-item aria-label="選擇裝備"></select></div>' +
+              '<button type="button" class="roi-btn roi-rf-btn" data-load>讀取倉庫</button>' +
+            '</div>' +
+            '<div class="roi-rf-row" data-row-run>' +
+              '<label class="roi-rf-field"><span class="roi-rf-lbl">起始</span>+<input data-min type="number" min="0" max="9" value="0"></label>' +
+              '<span>～</span>' +
+              '<input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9">' +
+              '<label class="roi-rf-field"><span class="roi-rf-lbl">目標</span>+<input data-target type="number" min="1" max="10" value="6"></label>' +
+              '<label class="roi-rf-field"><span class="roi-rf-lbl">方式</span><select aria-label="精煉處理方式" data-refine-mode><option value="same">原生批量</option><option value="one">逐件精煉</option></select></label>' +
+              '<label class="roi-rf-chip"><input type="checkbox" data-rich>安全值以上用濃縮礦</label>' +
+              '<label class="roi-rf-chip"><input type="checkbox" data-roi-refine-background>背景續煉</label>' +
+            '</div>' +
+            '<div class="roi-rf-row" data-filters>' +
+              '<span class="roi-rf-lbl">納入條件</span>' +
+              '<label class="roi-rf-chip"><input type="checkbox" data-worn>包含已穿戴</label>' +
+              '<label class="roi-rf-chip"><input type="checkbox" data-bound>包含綁定</label>' +
+              '<label class="roi-rf-chip"><input type="checkbox" data-cards>包含插卡</label>' +
+              '<label class="roi-rf-chip"><input type="checkbox" data-forged>包含鍛造</label>' +
+            '</div>' +
+            '<div class="roi-rf-actions">' +
+              '<button type="button" class="roi-btn roi-btn-primary roi-rf-btn" data-start>領料並精煉</button>' +
+              '<button type="button" class="roi-btn roi-btn-danger roi-rf-btn" data-stop>停止</button>' +
+            '</div>' +
+          '</section>' +
+          '<section class="roi-rf-section" data-smith hidden>' +
+            '<div class="roi-rf-head">' +
+              '<span class="roi-rf-title">🔨 神工匠武器精練</span>' +
+              '<div class="roi-rf-head-meta">' +
+                '<span class="roi-rf-badge" data-smith-count></span>' +
+                '<span>Ctrl+點擊同規格全選</span>' +
+                '<button type="button" class="roi-btn roi-rf-btn" data-smith-close aria-label="收合神工匠精練">收合</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="roi-rf-row">' +
+              '<label class="roi-rf-field"><span class="roi-rf-lbl">模式</span><select aria-label="技能模式" data-mode><option value="single">單件 +1</option><option value="round">所選輪流 +1</option><option value="target">所選衝到目標值</option></select></label>' +
+              '<label class="roi-rf-field"><span class="roi-rf-lbl">目標</span>+<input type="number" data-sgoal min="1" max="10" value="7"></label>' +
+              '<label class="roi-rf-chip"><input type="checkbox" data-restock checked>背景補料</label>' +
+              '<label class="roi-rf-chip"><input type="checkbox" data-continue checked>失敗繼續下一件</label>' +
+            '</div>' +
+            '<div class="roi-rf-weapon-list" data-list></div>' +
+            '<div class="roi-rf-actions">' +
+              '<button type="button" class="roi-btn roi-btn-primary roi-rf-btn" data-forge>開始技能精練</button>' +
+              '<button type="button" class="roi-btn roi-btn-danger roi-rf-btn" data-smith-stop>停止</button>' +
+              '<button type="button" class="roi-btn roi-rf-btn" data-smith-all>全選</button>' +
+              '<button type="button" class="roi-btn roi-rf-btn" data-smith-clear>清除</button>' +
+            '</div>' +
+          '</section>' +
+          '<div class="roi-rf-status" role="status"></div>' +
+        '</div>';
       const summary = panel.querySelector('summary');
       const star = document.createElement('span');
       star.textContent = '★';
       star.style.color = '#facc15';
       summary.append(star, ' 背包精煉大師');
-      for(const el of panel.querySelectorAll('input[type=number]')) el.style.width='3.5em';
-      for(const el of panel.querySelectorAll('button')) el.className='xp-btn small';
       b.host.prepend(panel);
       const get=k=>panel.querySelector('[data-'+k+']');
       const status=msg=>{panel.querySelector('[role=status]').textContent=msg;};
       const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message);}};
       const preferences = readRefinePreferences(state.activeCharId);
-      const mode = document.createElement('select');
-      mode.setAttribute('aria-label','精煉處理方式');
-      mode.append(new Option('原生批量','same'),new Option('逐件精煉','one'));
+      const mode = get('refine-mode');
       mode.value = preferences.mode;
-      const background = document.createElement('input');
-      background.type='checkbox'; background.checked=preferences.background;
-      background.dataset.roiRefineBackground='';
-      const backgroundLabel=document.createElement('label');
-      backgroundLabel.append(background,'背景續煉');
-      const operationRow=document.createElement('div');
-      operationRow.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:5px;';
-      operationRow.append(mode,backgroundLabel);
-      get('row-run').before(operationRow);
+      const background = get('roi-refine-background');
+      background.checked = preferences.background;
       const savePreferences=()=>{
         if (panel.dataset.actor !== String(state.activeCharId)) return;
         if (supplySession) {
@@ -3967,20 +4012,9 @@
         }
       };
       mode.onchange=savePreferences;background.onchange=savePreferences;
-      const source = document.createElement('select');
-      source.setAttribute('aria-label', '裝備來源');
-      source.append(new Option('倉庫裝備', 'warehouse'), new Option('身上裝備（背包與已穿戴）', 'backpack'));
-      const search = document.createElement('input');
-      search.type = 'search';
-      search.placeholder = '搜尋裝備名稱或 ID';
-      search.setAttribute('aria-label', '搜尋精煉裝備');
-      search.style.width = '11em';
-      const icon = document.createElement('img');
-      icon.width = icon.height = 24;
-      icon.alt = '';
-      icon.hidden = true;
-      icon.style.verticalAlign = 'middle';
-      get('item').parentElement.before(source, search, icon);
+      const source = get('source');
+      const search = get('search');
+      const icon = panel.querySelector('.roi-rf-icon');
       let loadedItems = [], loadedWorn = null, availableIds = [], loadSeq = 0, activeSource = source.value;
       const readFilters = () => ({
         includeWorn: Boolean(get('worn')?.checked),
@@ -4059,7 +4093,26 @@
         get('start').textContent = source.value === 'warehouse' ? '領料並精煉' : '身上裝備精煉';
         void loadChoices();
       };
-      get('stop').onclick=()=>{if(supplySession)supplySession.stop=true;};
+      const stopRun = () => { if (supplySession) supplySession.stop = true; };
+      get('stop').onclick = stopRun;
+      get('smith-stop').onclick = stopRun;
+      get('smith-close').onclick = () => { get('smith').hidden = true; };
+      const syncSmithControls = () => {
+        const list = get('list');
+        const total = list.querySelectorAll('input').length;
+        const checked = list.querySelectorAll('input:checked').length;
+        get('smith-count').textContent = total ? `已選 ${checked} / ${total} 件` : '';
+        get('sgoal').disabled = get('mode').value !== 'target';
+      };
+      get('mode').onchange = syncSmithControls;
+      get('smith-all').onclick = () => {
+        for (const el of get('list').querySelectorAll('input')) el.checked = true;
+        syncSmithControls();
+      };
+      get('smith-clear').onclick = () => {
+        for (const el of get('list').querySelectorAll('input')) el.checked = false;
+        syncSmithControls();
+      };
       get('start').onclick=invoke(async()=>{
         const opts={mode:mode.value,background:background.checked,source:source.value,id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked,...readFilters()};
         if(!opts.id || ![opts.min,opts.max,opts.target].every(Number.isInteger) || opts.target<1 || opts.target>10 || opts.min<0 || opts.max>9 || opts.max<opts.min || opts.min>=opts.target) throw Error('請先讀取裝備並確認精煉範圍');
@@ -4076,16 +4129,26 @@
         const list=get('list');list.replaceChildren();
         for(const x of items) {
           const label=document.createElement('label'), cb=document.createElement('input');
+          const lv=document.createElement('span'), name=document.createElement('span');
+          const itemName=refinePack.items.get(x.itemId).name;
+          label.className='roi-rf-weapon-item';
+          label.title='+'+(x.refine||0)+' '+itemName;
           cb.type='checkbox';cb.value=x.uid;cb.checked=x.uid===uid;
           cb.dataset.spec=JSON.stringify([x.itemId,x.refine||0,x.cards||[],x.forged??null,!!x.bound]);
-          cb.onclick=e=>{if(e.ctrlKey||e.metaKey)for(const other of list.querySelectorAll('input'))if(other.dataset.spec===cb.dataset.spec)other.checked=cb.checked;};
-          label.append(cb,' +'+(x.refine||0)+' '+refinePack.items.get(x.itemId).name+' ');list.append(label);
+          cb.onclick=e=>{
+            if(e.ctrlKey||e.metaKey)for(const other of list.querySelectorAll('input'))if(other.dataset.spec===cb.dataset.spec)other.checked=cb.checked;
+            syncSmithControls();
+          };
+          lv.className='roi-rf-weapon-lv';lv.textContent='+'+(x.refine||0);
+          name.className='roi-rf-weapon-name';name.textContent=itemName;
+          label.append(cb,lv,name);list.append(label);
         }
+        syncSmithControls();
         get('forge').onclick=invoke(async()=>{
-          const mode=get('mode').value, target=mode==='target'?+get('sgoal').value:skill;
-          const uids=mode==='single'?[uid]:[...list.querySelectorAll('input:checked')].map(el=>+el.value);
+          const smode=get('mode').value, target=smode==='target'?+get('sgoal').value:skill;
+          const uids=smode==='single'?[uid]:[...list.querySelectorAll('input:checked')].map(el=>+el.value);
           if(!uids.length || !Number.isInteger(target)||target<1||target>skill)throw Error('請確認武器與技能可達目標');
-          await beginSupplyRun(readBackpackContext(true),{skill:true,background:background.checked,uids,target,repeat:mode==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
+          await beginSupplyRun(readBackpackContext(true),{skill:true,background:background.checked,uids,target,repeat:smode==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
         });
       };
     }
@@ -4098,7 +4161,7 @@
       if(!skill || r.cat!=='weapon'||!r.st||r.st.locked||r.st.unidentified||r.st.broken||(r.st.refine||0)>=skill){existing?.remove();continue;}
       if(existing?.dataset.roiHammer===String(r.uid))continue;
       existing?.remove();
-      const hammer=document.createElement('button');hammer.type='button';hammer.className='xp-btn small';hammer.dataset.roiHammer=r.uid;
+      const hammer=document.createElement('button');hammer.type='button';hammer.className='roi-btn';hammer.dataset.roiHammer=r.uid;
       hammer.textContent='🔨';hammer.title='神工匠武器精練';hammer.setAttribute('aria-label','神工匠精練 '+r.name);
       hammer.onclick=e=>{e.stopPropagation();panel.showSmith(r.uid).catch(err=>{panel.open=true;panel.querySelector('[role=status]').textContent=err.message;});};
       container.append(hammer);
@@ -5255,6 +5318,48 @@
       #pane-cfg label > input { margin:0 3px 0 0; accent-color:var(--roi-info); }
       #pane-cfg input[type="number"], #pane-cfg select, #pane-lot select { color:var(--roi-text); background:var(--roi-inset); border:1px solid var(--roi-edge); border-radius:5px; padding:2px 6px; font:inherit; font-size:11.5px; }
       #pane-cfg input[type="number"] { width:7em; }
+      [data-roi-supply] { background:var(--roi-surface); border:1px solid var(--roi-edge); border-radius:var(--roi-radius-sm); margin-bottom:8px; color:var(--roi-text); font-size:12px; color-scheme:var(--roi-scheme); overflow:hidden; }
+      [data-roi-supply] [hidden], [data-roi-refine-progress][hidden] { display:none !important; }
+      [data-roi-supply] > summary { display:flex; align-items:center; gap:6px; padding:7px 10px; background:var(--roi-title); color:var(--roi-title-text); font-weight:700; font-size:12.5px; cursor:pointer; user-select:none; list-style:none; }
+      [data-roi-supply] > summary::-webkit-details-marker { display:none; }
+      [data-roi-supply] > summary::before { content:'▸'; display:inline-block; font-size:11px; color:var(--roi-muted); transition:transform .15s ease; }
+      [data-roi-supply][open] > summary { border-bottom:1px solid var(--roi-edge); }
+      [data-roi-supply][open] > summary::before { transform:rotate(90deg); }
+      .roi-rf-body { display:flex; flex-direction:column; gap:8px; padding:9px 10px; }
+      .roi-rf-section { background:var(--roi-panel); border:1px solid var(--roi-edge-soft); border-radius:var(--roi-radius-sm); padding:8px 10px; display:flex; flex-direction:column; gap:7px; }
+      .roi-rf-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; padding-bottom:5px; border-bottom:1px solid var(--roi-edge-soft); }
+      .roi-rf-title { display:inline-flex; align-items:center; gap:5px; font-weight:700; font-size:12px; color:var(--roi-title-text); }
+      .roi-rf-head-meta { display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:var(--roi-muted); }
+      .roi-rf-badge { display:inline-flex; align-items:center; padding:1px 7px; border-radius:999px; background:var(--roi-inset); border:1px solid var(--roi-edge-soft); color:var(--roi-muted); font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; }
+      .roi-rf-badge:empty { display:none; }
+      .roi-rf-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+      .roi-rf-field { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+      .roi-rf-lbl { color:var(--roi-muted); font-size:11.5px; font-weight:600; }
+      .roi-rf-item-box { display:inline-flex; align-items:center; gap:5px; flex:1 1 170px; min-width:140px; }
+      .roi-rf-item-box select { flex:1 1 auto; min-width:96px; }
+      .roi-rf-icon { width:24px; height:24px; flex:none; object-fit:contain; border-radius:4px; background:var(--roi-inset); border:1px solid var(--roi-edge-soft); padding:1px; box-sizing:border-box; }
+      .roi-rf-body :is(select, input[type="search"], input[type="number"]) { height:26px; box-sizing:border-box; padding:0 7px; border:1px solid var(--roi-edge); border-radius:5px; background:var(--roi-inset); color:var(--roi-text); font:inherit; font-size:12px; }
+      .roi-rf-body :is(select, input[type="search"], input[type="number"]):focus-visible { outline:1.5px solid var(--roi-info); outline-offset:-1px; border-color:var(--roi-info); }
+      .roi-rf-body input[type="search"] { flex:0 1 150px; min-width:110px; }
+      .roi-rf-body input[type="number"] { width:44px; text-align:center; padding:0 3px; font-variant-numeric:tabular-nums; }
+      .roi-rf-body input[type="number"]:disabled { opacity:.5; cursor:not-allowed; }
+      .roi-rf-body input[type="checkbox"] { margin:0; accent-color:var(--roi-info); cursor:pointer; }
+      .roi-rf-chip { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; border:1px solid var(--roi-edge-soft); background:var(--roi-inset); color:var(--roi-text); font-size:11.5px; line-height:1.4; cursor:pointer; user-select:none; transition:background .15s ease, border-color .15s ease, color .15s ease; }
+      .roi-rf-chip:hover { border-color:var(--roi-edge); background:var(--roi-hover); }
+      .roi-rf-chip:has(input:checked) { background:var(--roi-info-soft); border-color:color-mix(in srgb,var(--roi-info) 45%,var(--roi-edge)); color:var(--roi-info); font-weight:600; }
+      .roi-rf-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding-top:2px; }
+      .roi-rf-btn { padding:4px 10px; font-size:11.5px; }
+      .roi-rf-weapon-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:5px; max-height:140px; overflow-y:auto; padding:6px; background:var(--roi-inset); border:1px solid var(--roi-edge-soft); border-radius:5px; scrollbar-width:thin; }
+      .roi-rf-weapon-item { display:flex; align-items:center; gap:5px; padding:4px 7px; border-radius:5px; border:1px solid var(--roi-edge-soft); background:var(--roi-surface); color:var(--roi-text); font-size:11.5px; cursor:pointer; user-select:none; min-width:0; transition:background .15s ease, border-color .15s ease; }
+      .roi-rf-weapon-item:hover { background:var(--roi-hover); border-color:var(--roi-edge); }
+      .roi-rf-weapon-item:has(input:checked) { background:var(--roi-info-soft); border-color:color-mix(in srgb,var(--roi-info) 48%,var(--roi-edge)); }
+      .roi-rf-weapon-lv { flex:none; font-weight:700; font-variant-numeric:tabular-nums; color:var(--roi-info); }
+      .roi-rf-weapon-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .roi-rf-status { padding:5px 8px; border-radius:5px; background:var(--roi-info-soft); border:1px solid color-mix(in srgb,var(--roi-info) 28%,var(--roi-edge-soft)); font-size:11.5px; color:var(--roi-info); line-height:1.4; }
+      .roi-rf-status:empty { display:none; }
+      [data-roi-hammer] { margin-left:6px; padding:1px 6px; font-size:11.5px; line-height:1.25; }
+      [data-roi-refine-progress] { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border-top:1px solid var(--roi-edge); background:var(--roi-info-soft); font-size:11.5px; color:var(--roi-info); line-height:1.35; }
+      [data-roi-refine-progress] > span { flex:1; min-width:0; overflow-wrap:anywhere; }
     `;
     if (!st.isConnected) document.head.appendChild(st);
     document.documentElement.toggleAttribute('data-roi-money-off', !state.moneyColor);
@@ -5266,7 +5371,7 @@
       <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ RO Idle v3.5.10</span>
+          <span style="white-space:nowrap;">⚡ RO Idle v3.5.11</span>
           <button id="ro-min-btn" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs">

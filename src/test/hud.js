@@ -227,6 +227,48 @@
       #pane-cfg label > input { margin:0 3px 0 0; accent-color:var(--roi-info); }
       #pane-cfg input[type="number"], #pane-cfg select, #pane-lot select { color:var(--roi-text); background:var(--roi-inset); border:1px solid var(--roi-edge); border-radius:5px; padding:2px 6px; font:inherit; font-size:11.5px; }
       #pane-cfg input[type="number"] { width:7em; }
+      [data-roi-supply] { background:var(--roi-surface); border:1px solid var(--roi-edge); border-radius:var(--roi-radius-sm); margin-bottom:8px; color:var(--roi-text); font-size:12px; color-scheme:var(--roi-scheme); overflow:hidden; }
+      [data-roi-supply] [hidden], [data-roi-refine-progress][hidden] { display:none !important; }
+      [data-roi-supply] > summary { display:flex; align-items:center; gap:6px; padding:7px 10px; background:var(--roi-title); color:var(--roi-title-text); font-weight:700; font-size:12.5px; cursor:pointer; user-select:none; list-style:none; }
+      [data-roi-supply] > summary::-webkit-details-marker { display:none; }
+      [data-roi-supply] > summary::before { content:'▸'; display:inline-block; font-size:11px; color:var(--roi-muted); transition:transform .15s ease; }
+      [data-roi-supply][open] > summary { border-bottom:1px solid var(--roi-edge); }
+      [data-roi-supply][open] > summary::before { transform:rotate(90deg); }
+      .roi-rf-body { display:flex; flex-direction:column; gap:8px; padding:9px 10px; }
+      .roi-rf-section { background:var(--roi-panel); border:1px solid var(--roi-edge-soft); border-radius:var(--roi-radius-sm); padding:8px 10px; display:flex; flex-direction:column; gap:7px; }
+      .roi-rf-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; padding-bottom:5px; border-bottom:1px solid var(--roi-edge-soft); }
+      .roi-rf-title { display:inline-flex; align-items:center; gap:5px; font-weight:700; font-size:12px; color:var(--roi-title-text); }
+      .roi-rf-head-meta { display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:var(--roi-muted); }
+      .roi-rf-badge { display:inline-flex; align-items:center; padding:1px 7px; border-radius:999px; background:var(--roi-inset); border:1px solid var(--roi-edge-soft); color:var(--roi-muted); font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; }
+      .roi-rf-badge:empty { display:none; }
+      .roi-rf-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+      .roi-rf-field { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+      .roi-rf-lbl { color:var(--roi-muted); font-size:11.5px; font-weight:600; }
+      .roi-rf-item-box { display:inline-flex; align-items:center; gap:5px; flex:1 1 170px; min-width:140px; }
+      .roi-rf-item-box select { flex:1 1 auto; min-width:96px; }
+      .roi-rf-icon { width:24px; height:24px; flex:none; object-fit:contain; border-radius:4px; background:var(--roi-inset); border:1px solid var(--roi-edge-soft); padding:1px; box-sizing:border-box; }
+      .roi-rf-body :is(select, input[type="search"], input[type="number"]) { height:26px; box-sizing:border-box; padding:0 7px; border:1px solid var(--roi-edge); border-radius:5px; background:var(--roi-inset); color:var(--roi-text); font:inherit; font-size:12px; }
+      .roi-rf-body :is(select, input[type="search"], input[type="number"]):focus-visible { outline:1.5px solid var(--roi-info); outline-offset:-1px; border-color:var(--roi-info); }
+      .roi-rf-body input[type="search"] { flex:0 1 150px; min-width:110px; }
+      .roi-rf-body input[type="number"] { width:44px; text-align:center; padding:0 3px; font-variant-numeric:tabular-nums; }
+      .roi-rf-body input[type="number"]:disabled { opacity:.5; cursor:not-allowed; }
+      .roi-rf-body input[type="checkbox"] { margin:0; accent-color:var(--roi-info); cursor:pointer; }
+      .roi-rf-chip { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; border:1px solid var(--roi-edge-soft); background:var(--roi-inset); color:var(--roi-text); font-size:11.5px; line-height:1.4; cursor:pointer; user-select:none; transition:background .15s ease, border-color .15s ease, color .15s ease; }
+      .roi-rf-chip:hover { border-color:var(--roi-edge); background:var(--roi-hover); }
+      .roi-rf-chip:has(input:checked) { background:var(--roi-info-soft); border-color:color-mix(in srgb,var(--roi-info) 45%,var(--roi-edge)); color:var(--roi-info); font-weight:600; }
+      .roi-rf-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding-top:2px; }
+      .roi-rf-btn { padding:4px 10px; font-size:11.5px; }
+      .roi-rf-weapon-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:5px; max-height:140px; overflow-y:auto; padding:6px; background:var(--roi-inset); border:1px solid var(--roi-edge-soft); border-radius:5px; scrollbar-width:thin; }
+      .roi-rf-weapon-item { display:flex; align-items:center; gap:5px; padding:4px 7px; border-radius:5px; border:1px solid var(--roi-edge-soft); background:var(--roi-surface); color:var(--roi-text); font-size:11.5px; cursor:pointer; user-select:none; min-width:0; transition:background .15s ease, border-color .15s ease; }
+      .roi-rf-weapon-item:hover { background:var(--roi-hover); border-color:var(--roi-edge); }
+      .roi-rf-weapon-item:has(input:checked) { background:var(--roi-info-soft); border-color:color-mix(in srgb,var(--roi-info) 48%,var(--roi-edge)); }
+      .roi-rf-weapon-lv { flex:none; font-weight:700; font-variant-numeric:tabular-nums; color:var(--roi-info); }
+      .roi-rf-weapon-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .roi-rf-status { padding:5px 8px; border-radius:5px; background:var(--roi-info-soft); border:1px solid color-mix(in srgb,var(--roi-info) 28%,var(--roi-edge-soft)); font-size:11.5px; color:var(--roi-info); line-height:1.4; }
+      .roi-rf-status:empty { display:none; }
+      [data-roi-hammer] { margin-left:6px; padding:1px 6px; font-size:11.5px; line-height:1.25; }
+      [data-roi-refine-progress] { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border-top:1px solid var(--roi-edge); background:var(--roi-info-soft); font-size:11.5px; color:var(--roi-info); line-height:1.35; }
+      [data-roi-refine-progress] > span { flex:1; min-width:0; overflow-wrap:anywhere; }
     `;
     if (!st.isConnected) document.head.appendChild(st);
     document.documentElement.toggleAttribute('data-roi-money-off', !state.moneyColor);
@@ -238,7 +280,7 @@
       <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ RO Idle v3.5.9.1 測試版</span>
+          <span style="white-space:nowrap;">⚡ RO Idle v3.5.11 測試版</span>
           <button id="ro-min-btn" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs">

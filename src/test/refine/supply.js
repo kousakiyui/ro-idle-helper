@@ -40,10 +40,9 @@
     if (!box) {
       box = document.createElement('div');
       box.dataset.roiRefineProgress = '';
-      box.style.cssText = 'padding:6px;font-size:11px;color:var(--roi-info);';
       const text = document.createElement('span'), stop = document.createElement('button');
       text.setAttribute('role', 'status');
-      stop.type = 'button'; stop.className = 'xp-btn small'; stop.textContent = '停止精煉';
+      stop.type = 'button'; stop.className = 'roi-btn roi-btn-danger roi-rf-btn'; stop.textContent = '停止精煉';
       stop.onclick = () => {
         if (supplySession?.actor === Number(state.activeCharId)) supplySession.stop = true;
       };
