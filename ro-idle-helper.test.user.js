@@ -705,8 +705,8 @@
     if (committed === root && direct?.stateNode === el) {
       for (let node = direct; node; node = node.return) {
         if (node.memoizedProps && matcher(node.memoizedProps)) {
-          const route = fiberRouteFrom(root, direct);
-          if (route) fiberRouteMap.set(el, route);
+          // A committed DOM fiber already supplies the full ancestor path. Rebuilding its
+          // sibling-index route on every settings read adds work without helping this fast path.
           return node.memoizedProps;
         }
       }
@@ -2524,6 +2524,28 @@
   }, true);
 
   const rarePanels = new WeakMap(), rareKnownRoots = new Set(), rareLastMap = new WeakMap();
+  let rareDiscoveryVersion = 0, rareRootCache = null;
+  function invalidateRareRoots(record) {
+    const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+    if (!target) return;
+    const headers = 'fieldset,legend,h2,h3,h4,strong,b,[role="tabpanel"]';
+    if (record.type === 'attributes') {
+      if (['hidden','aria-hidden','inert'].includes(record.attributeName) || target.matches(headers) ||
+          target.querySelector('fieldset,legend') || [...rareKnownRoots].some(root => target.contains(root))) rareDiscoveryVersion++;
+      return;
+    }
+    if (target.closest('legend,h2,h3,h4,strong,b') ||
+        (target.childElementCount <= 3 && isRareHeading(target.textContent))) { rareDiscoveryVersion++; return; }
+    for (const node of [...(record.addedNodes || []), ...(record.removedNodes || [])]) {
+      if (node.nodeType !== 1) continue;
+      if (node.matches(headers) || node.querySelector(headers) ||
+          (node.childElementCount <= 3 && isRareHeading(node.textContent)) ||
+          [...rareKnownRoots].some(root => node.contains(root))) {
+        rareDiscoveryVersion++;
+        break;
+      }
+    }
+  }
   function validateRareAutoMap(value) {
     if (typeof value !== 'boolean') throw Error('稀有掉落開關格式不符');
     return value;
@@ -2558,8 +2580,15 @@
   }
 
   function findRareRoots() {
+    for (const root of rareKnownRoots) if (!root.isConnected) rareKnownRoots.delete(root);
+    if (rareRootCache?.version === rareDiscoveryVersion && rareRootCache.roots.every(root => root.isConnected)) {
+      return rareRootCache.roots.filter(visible);
+    }
     const found = new Set();
-    for (const h of document.querySelectorAll('legend,h2,h3,h4,strong,b,div,p,span')) {
+    let headings = [...document.querySelectorAll('legend,h2,h3,h4,strong,b')]
+      .filter(h => h.childElementCount <= 3 && isRareHeading(h.textContent));
+    if (!headings.length) headings = [...document.querySelectorAll('div,p,span')];
+    for (const h of headings) {
       if (h.childElementCount > 3 || !visible(h) || h.closest('[data-ro-rare-helper]') || !isRareHeading(h.textContent) || h.querySelector('input')) continue;
       const field = h.closest('fieldset');
       let matched = false, parent = h.parentElement;
@@ -2576,6 +2605,7 @@
     }
     const res = [...found].filter((r) => ![...found].some((o) => o !== r && r.contains(o)));
     res.forEach((r) => rareKnownRoots.add(r));
+    rareRootCache = {version: rareDiscoveryVersion, roots: res};
     return res;
   }
 
@@ -2663,7 +2693,8 @@
   function refreshRareHelper() {
     // 頁面沒有「必撿稀有掉落」文字時，略過整頁 div/span 掃描（原生 XPath 單次比對）。
     try {
-      if (![...document.body.children].some((c) => !c.matches('#ro-helper-hud,#roi-helper-mvp-panel,#roi-item-hover-tooltip,script,style') && c.textContent.includes('必撿稀有掉落'))) return;
+      if (!(typeof rareKnownRoots !== 'undefined' && rareKnownRoots.size) &&
+          ![...document.body.children].some((c) => !c.matches('#ro-helper-hud,#roi-helper-mvp-panel,#roi-item-hover-tooltip,script,style') && c.textContent.includes('必撿稀有掉落'))) return;
     } catch { log("rare", "無法保存或讀取稀有掉落設定"); }
     for (const root of findRareRoots()) {
       let panel = rarePanels.get(root);
@@ -6346,7 +6377,7 @@
   let lastRouterAt = 0;
   function runPageRouter() {
     lastRouterAt = Date.now();
-    refreshRareHelper();
+    readFiberForUi(refreshRareHelper);
     const refreshAnnotations = !document.hidden || hasActiveOperation();
     if (refreshAnnotations && document.querySelector('table.xp-table')) alignAndColorizeNativeMarkets();
     const legends = [...document.querySelectorAll('fieldset > legend')].map((l) => clean(l.textContent));
@@ -6354,12 +6385,12 @@
       document.querySelector([lootItemGroupSelector, lootOpenKoreSelector, monsterSelectSelector].join(',')) ||
       rareKnownRoots.size > 0 ||
       legends.some((t) => /^必撿稀有掉落/.test(t))
-    ) mountSettingsTools();
-    mountSupplyControls();
-    syncPartyMoveBar();
-    if (legends.some((t) => /^倉庫/.test(t))) { refreshWarehouse(); refreshWarehouseBoxOpener(); }
-    if (legends.some((t) => /的攤位/.test(t)) || mktPanel.isConnected || townResultsTable) syncMktMount();
-    if (refreshAnnotations) annotateAllRefinedEquipment();
+    ) readFiberForUi(mountSettingsTools);
+    readFiberForUi(mountSupplyControls);
+    readFiberForUi(syncPartyMoveBar);
+    if (legends.some((t) => /^倉庫/.test(t))) { readFiberForUi(refreshWarehouse); readFiberForUi(refreshWarehouseBoxOpener); }
+    if (legends.some((t) => /的攤位/.test(t)) || mktPanel.isConnected || townResultsTable) readFiberForUi(syncMktMount);
+    if (refreshAnnotations) readFiberForUi(annotateAllRefinedEquipment);
     syncHudSettings();
     syncRefineProgress();
     mvpRadar?.syncFromStats();
@@ -6382,6 +6413,7 @@
     for (const r of records) {
       const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
       if (!el || !el.isConnected || el.closest('#ro-helper-hud,#roi-helper-mvp-panel,#roi-item-hover-tooltip,[data-roi-market-browser],[data-ro-wh-bar],[data-roi-wh-open-box],[data-roi-wh-box-dialog],[data-ro-rare-helper],[data-roi-settings-tools],[data-roi-supply],[data-roi-price-search],[data-roi-upper-fold],[data-roi-party-move-bar],[data-roi-party-move-dialog]')) continue;
+      invalidateRareRoots(r);
       if (r.type === 'attributes' && !el.matches('fieldset') && !el.querySelector('fieldset') &&
           !el.matches(hudSkillControls) && !el.querySelector(hudSkillControls) &&
           !el.matches('[role="tabpanel"][aria-label="道具"]') && !el.querySelector('[role="tabpanel"][aria-label="道具"]')) continue;

@@ -87,7 +87,7 @@
   let lastRouterAt = 0;
   function runPageRouter() {
     lastRouterAt = Date.now();
-    refreshRareHelper();
+    readFiberForUi(refreshRareHelper);
     const refreshAnnotations = !document.hidden || hasActiveOperation();
     if (refreshAnnotations && document.querySelector('table.xp-table')) alignAndColorizeNativeMarkets();
     const legends = [...document.querySelectorAll('fieldset > legend')].map((l) => clean(l.textContent));
@@ -95,12 +95,12 @@
       document.querySelector([lootItemGroupSelector, lootOpenKoreSelector, monsterSelectSelector].join(',')) ||
       rareKnownRoots.size > 0 ||
       legends.some((t) => /^必撿稀有掉落/.test(t))
-    ) mountSettingsTools();
-    mountSupplyControls();
-    syncPartyMoveBar();
-    if (legends.some((t) => /^倉庫/.test(t))) { refreshWarehouse(); refreshWarehouseBoxOpener(); }
-    if (legends.some((t) => /的攤位/.test(t)) || mktPanel.isConnected || townResultsTable) syncMktMount();
-    if (refreshAnnotations) annotateAllRefinedEquipment();
+    ) readFiberForUi(mountSettingsTools);
+    readFiberForUi(mountSupplyControls);
+    readFiberForUi(syncPartyMoveBar);
+    if (legends.some((t) => /^倉庫/.test(t))) { readFiberForUi(refreshWarehouse); readFiberForUi(refreshWarehouseBoxOpener); }
+    if (legends.some((t) => /的攤位/.test(t)) || mktPanel.isConnected || townResultsTable) readFiberForUi(syncMktMount);
+    if (refreshAnnotations) readFiberForUi(annotateAllRefinedEquipment);
     syncHudSettings();
     syncRefineProgress();
     mvpRadar?.syncFromStats();
@@ -123,6 +123,7 @@
     for (const r of records) {
       const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
       if (!el || !el.isConnected || el.closest('#ro-helper-hud,#roi-helper-mvp-panel,#roi-item-hover-tooltip,[data-roi-market-browser],[data-ro-wh-bar],[data-roi-wh-open-box],[data-roi-wh-box-dialog],[data-ro-rare-helper],[data-roi-settings-tools],[data-roi-supply],[data-roi-price-search],[data-roi-upper-fold],[data-roi-party-move-bar],[data-roi-party-move-dialog]')) continue;
+      invalidateRareRoots(r);
       if (r.type === 'attributes' && !el.matches('fieldset') && !el.querySelector('fieldset') &&
           !el.matches(hudSkillControls) && !el.querySelector(hudSkillControls) &&
           !el.matches('[role="tabpanel"][aria-label="道具"]') && !el.querySelector('[role="tabpanel"][aria-label="道具"]')) continue;

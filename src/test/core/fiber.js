@@ -85,8 +85,8 @@
     if (committed === root && direct?.stateNode === el) {
       for (let node = direct; node; node = node.return) {
         if (node.memoizedProps && matcher(node.memoizedProps)) {
-          const route = fiberRouteFrom(root, direct);
-          if (route) fiberRouteMap.set(el, route);
+          // A committed DOM fiber already supplies the full ancestor path. Rebuilding its
+          // sibling-index route on every settings read adds work without helping this fast path.
           return node.memoizedProps;
         }
       }

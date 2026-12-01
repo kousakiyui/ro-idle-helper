@@ -1,5 +1,27 @@
 
   const rarePanels = new WeakMap(), rareKnownRoots = new Set(), rareLastMap = new WeakMap();
+  let rareDiscoveryVersion = 0, rareRootCache = null;
+  function invalidateRareRoots(record) {
+    const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+    if (!target) return;
+    const headers = 'fieldset,legend,h2,h3,h4,strong,b,[role="tabpanel"]';
+    if (record.type === 'attributes') {
+      if (['hidden','aria-hidden','inert'].includes(record.attributeName) || target.matches(headers) ||
+          target.querySelector('fieldset,legend') || [...rareKnownRoots].some(root => target.contains(root))) rareDiscoveryVersion++;
+      return;
+    }
+    if (target.closest('legend,h2,h3,h4,strong,b') ||
+        (target.childElementCount <= 3 && isRareHeading(target.textContent))) { rareDiscoveryVersion++; return; }
+    for (const node of [...(record.addedNodes || []), ...(record.removedNodes || [])]) {
+      if (node.nodeType !== 1) continue;
+      if (node.matches(headers) || node.querySelector(headers) ||
+          (node.childElementCount <= 3 && isRareHeading(node.textContent)) ||
+          [...rareKnownRoots].some(root => node.contains(root))) {
+        rareDiscoveryVersion++;
+        break;
+      }
+    }
+  }
   function validateRareAutoMap(value) {
     if (typeof value !== 'boolean') throw Error('稀有掉落開關格式不符');
     return value;
@@ -34,8 +56,15 @@
   }
 
   function findRareRoots() {
+    for (const root of rareKnownRoots) if (!root.isConnected) rareKnownRoots.delete(root);
+    if (rareRootCache?.version === rareDiscoveryVersion && rareRootCache.roots.every(root => root.isConnected)) {
+      return rareRootCache.roots.filter(visible);
+    }
     const found = new Set();
-    for (const h of document.querySelectorAll('legend,h2,h3,h4,strong,b,div,p,span')) {
+    let headings = [...document.querySelectorAll('legend,h2,h3,h4,strong,b')]
+      .filter(h => h.childElementCount <= 3 && isRareHeading(h.textContent));
+    if (!headings.length) headings = [...document.querySelectorAll('div,p,span')];
+    for (const h of headings) {
       if (h.childElementCount > 3 || !visible(h) || h.closest('[data-ro-rare-helper]') || !isRareHeading(h.textContent) || h.querySelector('input')) continue;
       const field = h.closest('fieldset');
       let matched = false, parent = h.parentElement;
@@ -52,6 +81,7 @@
     }
     const res = [...found].filter((r) => ![...found].some((o) => o !== r && r.contains(o)));
     res.forEach((r) => rareKnownRoots.add(r));
+    rareRootCache = {version: rareDiscoveryVersion, roots: res};
     return res;
   }
 
@@ -139,7 +169,8 @@
   function refreshRareHelper() {
     // 頁面沒有「必撿稀有掉落」文字時，略過整頁 div/span 掃描（原生 XPath 單次比對）。
     try {
-      if (![...document.body.children].some((c) => !c.matches('#ro-helper-hud,#roi-helper-mvp-panel,#roi-item-hover-tooltip,script,style') && c.textContent.includes('必撿稀有掉落'))) return;
+      if (!(typeof rareKnownRoots !== 'undefined' && rareKnownRoots.size) &&
+          ![...document.body.children].some((c) => !c.matches('#ro-helper-hud,#roi-helper-mvp-panel,#roi-item-hover-tooltip,script,style') && c.textContent.includes('必撿稀有掉落'))) return;
     } catch { log("rare", "無法保存或讀取稀有掉落設定"); }
     for (const root of findRareRoots()) {
       let panel = rarePanels.get(root);
