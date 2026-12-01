@@ -188,6 +188,9 @@
     }
     for (const value of [data.favs, settings['roi-favorites-v1']]) add('roi-favorites-v1', value, validateFavorites);
     for (const value of [data.priceOptions, settings['warehouse-auto-protect-v1']]) add('warehouse-auto-protect-v1', value, validatePriceOptions);
+    for (const value of [data.refineProfiles, settings['roi-refine-profiles-v1']]) {
+      if (value !== undefined) add('roi-refine-profiles-v1', value, validateRefineProfiles);
+    }
     return [...new Map(writes)];
   }
   function commitBackupWrites(writes) {

@@ -1,4 +1,59 @@
   let refinePack = null, supplySession = null;
+  let refineProgress = null;
+  const refineProfileKey = 'roi-refine-profiles-v1';
+  function validateRefineProfiles(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 200) throw Error('精煉偏好格式不符');
+    const result = {};
+    for (const [id, prefs] of Object.entries(value)) {
+      if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)) || !prefs ||
+          !['same', 'one'].includes(prefs.mode) || typeof prefs.background !== 'boolean') throw Error('精煉角色偏好格式不符');
+      result[id] = {mode: prefs.mode, background: prefs.background};
+    }
+    return result;
+  }
+  function readRefinePreferences(actor) {
+    let profiles = {};
+    try { if (typeof GM_getValue === 'function') profiles = validateRefineProfiles(GM_getValue(refineProfileKey, {})); } catch { profiles = {}; }
+    return profiles[String(actor)] || {mode: 'same', background: false};
+  }
+  function saveRefinePreferences(actor, preferences) {
+    let profiles;
+    try { profiles = validateRefineProfiles(GM_getValue(refineProfileKey, {})); }
+    catch { profiles = {}; }
+    profiles[String(actor)] = preferences;
+    GM_setValue(refineProfileKey, validateRefineProfiles(profiles));
+  }
+  function syncRefineProgress() {
+    if (document.hidden) return;
+    const previous = document.querySelector('[data-roi-refine-progress]');
+    if (!refineProgress || Number(state.activeCharId) !== refineProgress.actor) {
+      if (previous) previous.hidden = true;
+      return;
+    }
+    if (previous) previous.hidden = false;
+    const panel = document.querySelector('[data-roi-supply]');
+    const status = panel?.querySelector('[role="status"]');
+    if (status && status.textContent !== refineProgress.message) status.textContent = refineProgress.message;
+    const card = document.getElementById('ro-hud-card');
+    if (!card) return;
+    let box = card.querySelector('[data-roi-refine-progress]');
+    if (!box) {
+      box = document.createElement('div');
+      box.dataset.roiRefineProgress = '';
+      box.style.cssText = 'padding:6px;font-size:11px;color:var(--roi-info);';
+      const text = document.createElement('span'), stop = document.createElement('button');
+      text.setAttribute('role', 'status');
+      stop.type = 'button'; stop.className = 'xp-btn small'; stop.textContent = '停止精煉';
+      stop.onclick = () => {
+        if (supplySession?.actor === Number(state.activeCharId)) supplySession.stop = true;
+      };
+      box.append(text, stop);
+      card.append(box);
+    }
+    const text = box.querySelector('span');
+    if (text.textContent !== refineProgress.message) text.textContent = refineProgress.message;
+    box.querySelector('button').hidden = !supplySession || supplySession.actor !== refineProgress.actor;
+  }
   const REFINE_SPEC_IGNORE = new Set(['uid', 'sid', 'qty', 'locked', 'sellOk']);
   function refineCanonicalJson(v) {
     if (Array.isArray(v)) return '[' + v.map(refineCanonicalJson).join(',') + ']';
@@ -129,7 +184,7 @@
     if (skillOre) return fit([], [], new Map([[skillOre, 1]]), 0);
 
     const existing = inv.filter(x => x.itemId === id && refineFilterMatch(x, filters, wornSet) &&
-      (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target)
+      (((x.refine || 0) >= min && (x.refine || 0) <= max) || filters.continuingUids?.has(x.uid)) && (x.refine || 0) < target)
       .sort((a, b) => (b.refine || 0) - (a.refine || 0) || a.uid - b.uid);
 
     if (source === 'backpack') {
@@ -238,13 +293,25 @@
   async function supplyRun(ctx, opts, status) {
     if (!ctx || hasActiveOperation()) throw Error('其他操作進行中');
     const actor = Number(state.activeCharId), epoch = refineIdentityEpoch, map = ctx.s.mapId, name = ctx.s.character.name;
-    const session = { stop: false };
+    const session = { stop: false, actor, epoch, background: opts.background === true, pageLeft: false };
+    const foregroundHost = session.background ? null : ctx.host;
+    ctx = null;
     supplySession = session;
-    const halt = () => { if (document.hidden) session.stop = true; };
+    const publish = session.background ? null : status;
+    status = message => {
+      refineProgress = {actor, message: session.background && !session.stop ? '背景續煉中 · '+message : message};
+      // Keep the last progress independent of a React-owned backpack panel.
+      if (publish && Number(state.activeCharId) === actor && foregroundHost.isConnected) publish(refineProgress.message);
+      if (typeof document.querySelector === 'function') syncRefineProgress();
+    };
+    const halt = () => { if (document.hidden && !session.background) session.stop = true; };
+    const leave = () => { session.pageLeft = true; session.stop = true; };
     document.addEventListener('visibilitychange', halt);
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', leave);
     let view, sentAt = -Infinity;
     const check = () => {
-      if (!actor || session.stop || document.hidden || !ctx.host.isConnected || epoch !== refineIdentityEpoch || actor !== Number(state.activeCharId)) throw Error('角色、頁面已切換或已停止');
+      if (!actor || session.stop || session.pageLeft || (!session.background && (document.hidden || !foregroundHost.isConnected)) ||
+          epoch !== refineIdentityEpoch || actor !== Number(state.activeCharId)) throw Error('角色、頁面已切換或已停止');
     };
     const accept = (v, enforceActive = true) => {
       if (enforceActive) check();
@@ -253,11 +320,34 @@
     };
     const read = async (enforceActive = true) => accept(await partyApiJson('/api/characters/' + actor + '?deferCatchup=1'), enforceActive);
     const commandRaw = async cmd => {
+      const beforeWait = view.snapshot;
+      const targetBefore = beforeWait.inventory.find(item => item.uid === cmd.uid);
+      const targetSignature = snapshot => {
+        const seed = snapshot.inventory.find(item => item.uid === cmd.uid);
+        if (!seed) return null;
+        const selected = cmd.type === 'refineTo' && cmd.scope === 'same'
+          ? findRefineBatchConflicts(snapshot, [seed], cmd).nativeTargets : [seed];
+        return selected.map(item => [item.uid, item.refine || 0, refineSpecKey(item), !!item.locked])
+          .sort((a,b) => a[0] - b[0]).map(item => JSON.stringify(item)).join('|');
+      };
+      const signature = targetBefore ? targetSignature(beforeWait) : null;
       await sleep(Math.max(0, 1000 - performance.now() + sentAt));
       check();
+      // A hidden browser may suspend the delay for much longer. Read authoritative state
+      // after waking and before using the expected command revision.
+      const ready = await read();
+      if (cmd.type === 'storageWithdraw') {
+        if (ready.weight > beforeWait.weight || ready.inventory.length > beforeWait.inventory.length) {
+          throw Error('領倉前背包容量已變動，請重新計算本批');
+        }
+      } else if (!targetBefore || !signature || targetSignature(ready) !== signature) {
+        throw Error('精煉前目標裝備或原生批量範圍已變動，已停止');
+      }
       sentAt = performance.now();
+      const quantitiesBefore = new Map();
+      for (const item of ready.inventory) quantitiesBefore.set(item.itemId, (quantitiesBefore.get(item.itemId) || 0) + item.qty);
       const phase = cmd.type === 'storageWithdraw' ? '領倉' : '精煉';
-      status('正在' + phase + '…');
+      status('等待伺服器回應 · ' + phase);
       let res;
       try {
         res = await partyCommand(actor, cmd, view.commandRevision);
@@ -265,10 +355,11 @@
         throw Error(phase + '失敗 · ' + error.message + '；請核對背包與倉庫後再啟動');
       }
       // 已送出的伺服器批量必須等待並確認回應結果；切角／停止／隱藏改於記錄本批結果後中止下一批。
-      const snapshot = (!res.view?.characterId || !res.view?.snapshot)
+      const direct = Boolean(res.view?.characterId && res.view?.snapshot);
+      const snapshot = !direct
         ? await read(false)
         : accept(res.view, false);
-      return { snapshot, refineTo: res.refineTo || null };
+      return { snapshot, quantitiesBefore, refineTo: res.refineTo || null, direct, response: res };
     };
     const command = async cmd => {
       const { snapshot } = await commandRaw(cmd);
@@ -290,10 +381,18 @@
       if (!opts.skill) {
         if (!refinePack.refineServices?.[map]) throw Error('目前城鎮沒有精煉服務');
         let confirmed = false;
+        const continuingTargets = new Map();
         while (true) {
           check();
           const { storage } = await partyApiJson('/api/storage');
           s = await read();
+          for (const [uid, spec] of continuingTargets) {
+            const item = s.inventory.find(x => x.uid === uid);
+            if (!item || refineSpecKey(item) !== spec || !refineFilterMatch(item, filters, refineWornSet(s))) {
+              throw Error('待續煉裝備已變動，已停止');
+            }
+          }
+          filters.continuingUids = new Set(continuingTargets.keys());
           const batch = supplyPlan(refinePack, storage, s, opts.id, opts.min, opts.max, opts.target, opts.enriched, null, opts.source, filters);
           if (!batch) {
             const reason = supplyDiagnose(refinePack, storage, s, opts.id, opts.min, opts.max, opts.target, opts.enriched, opts.source, filters);
@@ -302,7 +401,7 @@
           }
           // 先以目前背包預檢所有即將處理的規格群組是否會與原版 scope='same' 衝突（避免白領倉）。
           const wornSet = refineWornSet(s);
-          for (const g of batch.groups) {
+          for (const g of opts.mode === 'one' ? [] : batch.groups) {
             const existingInGroup = g.items.filter(x => batch.existing.includes(x));
             const existingUids = new Set(existingInGroup.map(x => x.uid));
             const specConflicts = (s.inventory || []).filter(x =>
@@ -321,7 +420,8 @@
             const specSummary = batch.groups.map(g => `${g.label} ×${g.items.length}`).join('；');
             const feeNote = batch.picks.length ? '（領倉另計費）' : '';
             const partialNote = batch.partial ? '（依負重與庫存分批自動補料）' : '';
-            const sourceLabel = opts.source === 'backpack' ? '批量精煉身上裝備 ' : '循環領取並批量精煉 ';
+            const method = opts.mode === 'one' ? '逐件' : '批量';
+            const sourceLabel = opts.source === 'backpack' ? method+'精煉身上裝備 ' : '循環領取並'+method+'精煉 ';
             if (!confirm(`${sourceLabel}${refinePack.items.get(opts.id).name} 衝到 +${opts.target}。\n本批共 ${batch.equipment.length} 件（${specSummary}），需 ${ore}、最多 ${batch.price} Zeny${feeNote}${partialNote}。超過安全值可能損壞。繼續？`)) return;
             confirmed = true;
           }
@@ -340,7 +440,11 @@
             if (s.inventory.filter(x => x.itemId === id).reduce((a, x) => a + x.qty, 0) < n) throw Error('材料尚未入帳');
           }
 
-          const groups = groupRefineItems(fresh, refinePack);
+          const groups = opts.mode === 'one'
+            ? fresh.map(item => ({label: refineSpecLabel(item, refinePack), items: [item]}))
+            : groupRefineItems(fresh, refinePack);
+          if (batch.partial) for (const item of fresh) continuingTargets.set(item.uid, refineSpecKey(item));
+          let replenishNeeded = false;
           for (const group of groups) {
             const groupUids = new Set(group.items.map(x => x.uid));
             while (true) {
@@ -348,12 +452,14 @@
               const activeItems = s.inventory.filter(x => groupUids.has(x.uid) && (x.refine || 0) < opts.target)
                 .sort((a, b) => (b.refine || 0) - (a.refine || 0) || a.uid - b.uid);
               if (!activeItems.length) break;
-              const { anchor, conflicts } = findRefineBatchConflicts(s, activeItems, { ...opts, ...filters });
+              const { anchor, conflicts } = opts.mode === 'one'
+                ? {anchor: activeItems[0], conflicts: []}
+                : findRefineBatchConflicts(s, activeItems, { ...opts, ...filters });
               if (conflicts.length) {
                 throw Error(`原生批量會額外納入未選裝備（${group.label}）：${formatRefineConflicts(conflicts, refinePack, refineWornSet(s))}；已停止該組`);
               }
               const beforeActive = new Map(activeItems.map(x => [x.uid, x.refine || 0]));
-              const { snapshot, refineTo } = await commandRaw(supplyRefineCommand(anchor, { ...opts, ...filters, scope: 'same' }, s));
+              const { snapshot, refineTo } = await commandRaw(supplyRefineCommand(anchor, { ...opts, ...filters, scope: opts.mode || 'same' }, s));
               s = snapshot;
 
               let left = 0, stepBroken = 0, stepReached = 0, stepSuccess = 0;
@@ -368,26 +474,40 @@
                 }
               }
               if (refineTo) {
+                if (refineTo.target !== opts.target || !['done','cap','material','zeny','broke','error'].includes(refineTo.stop) ||
+                    ![refineTo.attempts,refineTo.success,refineTo.broken,refineTo.reached,refineTo.left]
+                      .every(n => Number.isSafeInteger(n) && n >= 0) ||
+                    refineTo.success > refineTo.attempts || refineTo.broken !== stepBroken ||
+                    refineTo.reached !== stepReached || refineTo.left !== left) {
+                  throw Error('原版精煉回報與裝備結果不符，請核對本批裝備');
+                }
                 totals.attempts += refineTo.attempts || 0;
                 totals.success += refineTo.success ?? stepSuccess;
                 totals.broken += refineTo.broken ?? stepBroken;
                 totals.reached += refineTo.reached ?? stepReached;
                 if (Number.isInteger(refineTo.left)) left = refineTo.left;
               } else {
+                if (stepBroken) throw Error('缺少原版損壞回報，請核對本批裝備');
                 totals.success += stepSuccess;
                 totals.broken += stepBroken;
                 totals.reached += stepReached;
               }
               count += stepReached + stepBroken;
+              for (const uid of continuingTargets.keys()) {
+                const item = s.inventory.find(x => x.uid === uid);
+                if (!item || (item.refine || 0) >= opts.target) continuingTargets.delete(uid);
+              }
               status(`批量精煉｜${summaryText(left)}`);
 
               if (refineTo?.stop === 'cap') {
+                if (stepSuccess + stepBroken === 0) throw Error('批量上限回報未確認進度，已停止');
                 check();
                 continue;
               }
               if (refineTo?.stop === 'material') {
                 if (opts.source === 'backpack' && batch.partial && left > 0) {
                   check();
+                  replenishNeeded = true;
                   break;
                 }
                 throw Error(`材料不足（${refineTo.reason || '礦石已用完'}）｜${summaryText(left)}`);
@@ -399,18 +519,20 @@
               check();
               break;
             }
+            if (replenishNeeded) break;
           }
         }
       }
       if (!confirm('神工匠精煉 ' + opts.uids.length + ' 件武器，失敗可能損壞裝備與插卡。繼續？')) return;
-      const queue = [...opts.uids];
+      const queue = [...new Set(opts.uids)], finished = new Set();
       while (queue.length) {
         const uid = queue.shift(), item = s.inventory.find(x => x.uid === uid);
+        if (finished.has(uid)) continue;
         if (!item || item.locked || item.broken || item.unidentified) throw Error('選取武器已變動');
         const level = item.refine || 0, ability = s.character.skills?.WS_WEAPONREFINE || 0;
         if (level >= opts.target || level >= ability) continue;
         const def = refinePack.items.get(item.itemId), ore = refineSteps(refinePack, item.itemId)[level]?.material;
-        if (def?.weaponType == null || !ore || !(s.character.sp >= 5)) throw Error('技能、SP 或材料規則不足');
+        if (def?.weaponType == null || !ore) throw Error('技能或材料規則不足');
         const qty = () => s.inventory.filter(x => x.itemId === ore).reduce((n, x) => n + x.qty, 0);
         if (!qty() && opts.restock) {
           const { storage } = await partyApiJson('/api/storage'); s = await read();
@@ -418,19 +540,61 @@
           if (plan?.picks.length) s = await command({ type: 'storageWithdraw', items: plan.picks });
         }
         if (!qty()) throw Error('精煉材料不足');
-        const before = qty(), sp = s.character.sp;
-        s = await command({ type: 'refine', uid, skill: true });
+        const expectedSpec = refineSpecKey(item);
+        const receipt = await commandRaw({ type: 'refine', uid, skill: true });
+        const before = receipt.quantitiesBefore.get(ore) || 0;
+        s = receipt.snapshot;
+        let outcome = classifySkillRefine(s, uid, expectedSpec, level, ore, before, receipt.direct);
+        for (let attempt = 0; outcome === 'unknown' && attempt < 3; attempt++) {
+          check();
+          await sleep(150);
+          check();
+          s = await read();
+          outcome = classifySkillRefine(s, uid, expectedSpec, level, ore, before, false);
+        }
         const result = s.inventory.find(x => x.uid === uid);
-        if (result && result.refine === level + 1) {
+        if (outcome === 'success') {
+          totals.success++;
           if (opts.repeat && result.refine < opts.target) queue.push(uid);
         } else {
-          if (!(qty() < before && s.character.sp <= sp - 5) || (result && (result.refine || 0) > level)) throw Error('精煉結果不明');
+          if (outcome === 'unknown') throw Error('精煉結果不明 · 未能確認指令回應、目標 UID 與材料消耗，已停止且不重送');
+          finished.add(uid);
+          if (outcome === 'broken') totals.broken++;
           if (!opts.keepGoing) throw Error('武器精煉失敗');
         }
-        status('已處理 ' + (++count) + ' 次');
+        status('已處理 ' + (++count) + ' 次 · 成功 '+totals.success+'、損壞 '+totals.broken);
+        check();
       }
+    } catch (error) {
+      session.stop = true;
+      status('已停止 · '+error.message+' · '+summaryText());
+      throw error;
     } finally {
       document.removeEventListener('visibilitychange', halt);
+      if (typeof window !== 'undefined') window.removeEventListener('pagehide', leave);
       supplySession = null;
+      if (refineProgress?.actor === actor && !session.stop) refineProgress.message = '已完成 · '+refineProgress.message.replace(/^背景續煉中 · /,'');
+      if (typeof document.querySelector === 'function') syncRefineProgress();
     }
+  }
+
+  function beginSupplyRun(context, options, status) {
+    if (!context || hasActiveOperation()) throw Error('其他操作進行中');
+    if (!options.background) return supplyRun(context, options, status);
+    // The background promise owns the work. Its completion never retains a detached panel.
+    void supplyRun(context, options, null).catch(error => {
+      if (typeof log === 'function') log('refine', '背景精煉已停止', error.message);
+    });
+  }
+
+  function classifySkillRefine(snapshot, uid, spec, level, ore, before, direct) {
+    const current = snapshot.inventory.find(item => item.uid === uid);
+    const quantity = snapshot.inventory.filter(item => item.itemId === ore).reduce((sum,item) => sum + item.qty,0);
+    if (current && refineSpecKey(current) !== spec) return 'unknown';
+    if (current && current.refine === level + 1) return 'success';
+    // A successful command's complete snapshot and consumed ore identify a destroyed UID.
+    // Later generic reads cannot prove where a missing item went.
+    if (!current && direct && quantity < before) return 'broken';
+    if (current && (current.refine || 0) <= level && quantity < before) return 'failed';
+    return 'unknown';
   }

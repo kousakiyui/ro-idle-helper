@@ -1,0 +1,140 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const source=fs.readFileSync(process.argv[2],'utf8');
+const body=source.slice(source.indexOf('  let refinePack = null, supplySession'),source.indexOf('  function mountSupplyControls()'));
+const pack={items:new Map([[10,{name:'劍',category:'equipment',refineable:true,weaponType:'sword',weight:1}],[1,{name:'礦',weight:1}]]),
+  refine:{weapon:{1:[{material:1,price:1,rate:100},{material:1,price:1,rate:60}]}},refineServices:{town:{}}};
+function fixture(){
+  const stored=new Map(), document=new EventTarget(), window=new EventTarget();
+  const state={activeCharId:1}, messages=[], sent=[], host={isConnected:true};
+  const s={character:{name:'A',sp:10,zeny:1000,skills:{WS_WEAPONREFINE:2}},inventory:[
+    {uid:1,itemId:1,qty:10},{uid:10,itemId:10,qty:1,refine:0},{uid:11,itemId:10,qty:1,refine:0}],
+    mapId:'town',weight:12,derived:{weightMax:100},equipment:{}};
+  const context={document,window,state,performance,refineIdentityEpoch:1,hasActiveOperation:()=>false,confirm:()=>true,
+    sleep:async()=>{},GM_getValue:(key,fallback)=>stored.get(key)??fallback,GM_setValue:(key,value)=>stored.set(key,structuredClone(value))};
+  vm.createContext(context);vm.runInContext(body,context);
+  context.pack=pack;vm.runInContext('refinePack=pack;',context);
+  const view=()=>structuredClone({characterId:1,snapshot:s,commandRevision:sent.length});
+  context.partyApiJson=async path=>path==='/api/storage'?{storage:{fees:{town:0},items:[]}}:view();
+  return {context,document,window,state,s,host,stored,sent,messages,view};
+}
+async function skill({background=false,outcome='broken',leave=false,hidden=false,change=false,stop=false,preflight=false,pagehide=false}={}){
+  const f=fixture(); const {context:c,s,sent,view}=f;
+  let reads=0;
+  c.partyApiJson=async()=>{
+    reads++;
+    if(outcome==='delayed' && sent.length===1 && reads>=4){
+      s.inventory.find(x=>x.uid===10).refine=1;
+      s.inventory.find(x=>x.itemId===1).qty--;
+    }
+    return view();
+  };
+  let sleepCalls=0;
+  c.sleep=async()=>{
+    sleepCalls++;
+    if(preflight && sleepCalls===1)s.inventory=s.inventory.filter(x=>x.uid!==10);
+    if(stop && sleepCalls===2)vm.runInContext('supplySession.stop=true',c);
+  };
+  c.partyCommand=async(_,cmd,revision)=>{
+    assert.equal(revision,sent.length);
+    sent.push(cmd);
+    const item=s.inventory.find(x=>x.uid===cmd.uid), ore=s.inventory.find(x=>x.itemId===1);
+    if(outcome==='delayed' && sent.length===1)return {ok:true};
+    if(sent.length===1 && outcome==='broken'){s.inventory=s.inventory.filter(x=>x!==item);ore.qty--;s.character.sp=50;}
+    else if(sent.length===1 && outcome==='failed'){ore.qty--;s.character.sp=50;}
+    else if(outcome==='unknown'||outcome==='missingDirect'){
+      if(outcome==='missingDirect'){s.inventory=s.inventory.filter(x=>x!==item);ore.qty--;}
+      return {ok:true};
+    }else{item.refine++;ore.qty--;}
+    if(hidden)f.document.hidden=true;
+    if(leave)f.host.isConnected=false;
+    if(change)f.state.activeCharId=2;
+    if(pagehide)f.window.dispatchEvent(new Event('pagehide'));
+    return {ok:true,view:view()};
+  };
+  let error;
+  try{await c.supplyRun({s:structuredClone(s),host:f.host},{skill:true,uids:[10,11],target:1,keepGoing:true,background},m=>f.messages.push(m));}catch(e){error=e;}
+  assert.equal(vm.runInContext('supplySession',c),null);
+  if(preflight){assert.ok(error);assert.equal(sent.length,0);return;}
+  if(change||stop||pagehide||((hidden||leave)&&!background)||['unknown','missingDirect'].includes(outcome)){
+    assert.ok(error);assert.equal(sent.length,1);
+  }else{if(error)throw error;assert.equal(sent.length,2);}
+  if(outcome==='broken' && !preflight)assert.ok(vm.runInContext('refineProgress.message',c).includes('損壞 1'));
+  if(['unknown','missingDirect'].includes(outcome))assert.ok(reads<=7,'read recovery is bounded');
+}
+async function native(mode,malformed=false){
+  const f=fixture(), c=f.context, s=f.s;
+  c.partyCommand=async(_,cmd)=>{
+    f.sent.push(cmd);
+    assert.equal(cmd.scope,mode);
+    const selected=mode==='one'?s.inventory.filter(x=>x.uid===cmd.uid):s.inventory.filter(x=>x.itemId===10 && x.refine<1);
+    for(const item of selected)item.refine=1;
+    return {ok:true,view:f.view(),refineTo:{target:1,attempts:selected.length,success:selected.length,
+      broken:malformed?1:0,reached:selected.length,left:0,stop:'done'}};
+  };
+  const job=c.supplyRun({s:structuredClone(s),host:f.host},{source:'backpack',id:10,min:0,max:0,target:1,mode},()=>{});
+  if(malformed)await assert.rejects(job,/回報與裝備/);else await job;
+  assert.equal(f.sent.length,malformed?1:mode==='one'?2:1);
+}
+async function partialContinuation(){
+  const f=fixture(),c=f.context,s=f.s;
+  s.weight=88.8;s.inventory=s.inventory.filter(x=>x.itemId!==1);
+  const storage={fees:{town:0},items:[{sid:1,itemId:1,qty:10}]};
+  c.partyApiJson=async path=>path==='/api/storage'?{storage:structuredClone(storage)}:f.view();
+  c.partyCommand=async(_,cmd)=>{
+    f.sent.push(cmd);
+    if(cmd.type==='storageWithdraw'){
+      assert.equal(cmd.items[0].qty,1);
+      s.inventory.push({uid:100+f.sent.length,itemId:1,qty:1});s.weight+=1;
+      return {ok:true,view:f.view()};
+    }
+    const targets=s.inventory.filter(x=>x.itemId===10 && x.refine<2);
+    targets.sort((a,b)=>b.refine-a.refine);
+    targets[0].refine++;s.inventory=s.inventory.filter(x=>x.itemId!==1);s.weight-=1;
+    const left=targets.filter(x=>x.refine<2).length;
+    return {ok:true,view:f.view(),refineTo:{target:2,attempts:1,success:1,broken:0,
+      reached:targets.filter(x=>x.refine===2).length,left,stop:left?'material':'done'}};
+  };
+  await c.supplyRun({s:structuredClone(s),host:f.host},{id:10,min:0,max:0,target:2,source:'backpack',background:true},()=>{});
+  assert.equal(f.sent.filter(x=>x.type==='refineTo').length,4);
+  assert.ok(s.inventory.filter(x=>x.itemId===10).every(x=>x.refine===2));
+}
+(async()=>{
+  await skill();
+  await skill({outcome:'failed'});
+  await skill({leave:true,background:true});
+  await skill({hidden:true,background:true});
+  await skill({leave:true});
+  await skill({hidden:true});
+  await skill({change:true,background:true});
+  await skill({pagehide:true,background:true});
+  await skill({outcome:'delayed',background:true});
+  await skill({stop:true,background:true});
+  await skill({preflight:true,background:true});
+  await skill({outcome:'unknown',background:true});
+  await skill({outcome:'missingDirect',background:true});
+  await native('same');await native('one');await native('same',true);
+  await partialContinuation();
+  const f=fixture(),c=f.context;
+  assert.equal(c.readRefinePreferences(1).background,false);
+  c.saveRefinePreferences(1,{mode:'one',background:true});
+  assert.equal(c.readRefinePreferences(1).mode,'one');
+  assert.equal(c.readRefinePreferences(2).mode,'same');
+  assert.equal(c.readRefinePreferences(2).background,false);
+  assert.throws(()=>c.validateRefineProfiles({'1':{mode:'bad',background:true}}));
+  f.stored.set('roi-refine-profiles-v1',{'1':{mode:'bad',background:'yes'}});
+  assert.equal(c.readRefinePreferences(1).background,false);
+  c.saveRefinePreferences(1,{mode:'same',background:true});
+  assert.equal(c.readRefinePreferences(1).background,true);
+  const storageSource=source.slice(source.indexOf('  function prepareBackupWrites('),source.indexOf('  function commitBackupWrites('));
+  const prepare=new Function('validateRefineProfiles',
+    'const checkDataTree=()=>{},isPlainRecord=x=>!!x&&typeof x==="object"&&!Array.isArray(x);'+
+    'const validatePrefs=Object,validateWords=Object,validateWarehouse=Object,validateFavorites=Object,validatePriceOptions=Object;'+
+    storageSource+';return prepareBackupWrites;')(c.validateRefineProfiles);
+  const writes=prepare({format:'ro-idle-lean-backup',refineProfiles:{'1':{mode:'one',background:true}}});
+  assert.equal(writes[0][0],'roi-refine-profiles-v1');
+  assert.equal(writes[0][1]['1'].background,true);
+  assert.throws(()=>prepare({format:'ro-idle-lean-backup',refineProfiles:{'1':{mode:'one',background:'yes'}}}));
+  console.log('PASS 技能損壞與SP回復、未升階不重送、背景隱藏／卸載、前景停止、切角、唯讀確認上限、批量／逐件與角色偏好');
+})().catch(error=>{console.error(error);process.exitCode=1});

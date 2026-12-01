@@ -102,6 +102,7 @@
     if (legends.some((t) => /的攤位/.test(t)) || mktPanel.isConnected || townResultsTable) syncMktMount();
     if (refreshAnnotations) annotateAllRefinedEquipment();
     syncHudSettings();
+    syncRefineProgress();
     mvpRadar?.syncFromStats();
     hudYield?.();
   }

@@ -22,6 +22,37 @@
       const get=k=>panel.querySelector('[data-'+k+']');
       const status=msg=>{panel.querySelector('[role=status]').textContent=msg;};
       const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message);}};
+      const preferences = readRefinePreferences(state.activeCharId);
+      const mode = document.createElement('select');
+      mode.setAttribute('aria-label','精煉處理方式');
+      mode.append(new Option('原生批量','same'),new Option('逐件精煉','one'));
+      mode.value = preferences.mode;
+      const background = document.createElement('input');
+      background.type='checkbox'; background.checked=preferences.background;
+      background.dataset.roiRefineBackground='';
+      const backgroundLabel=document.createElement('label');
+      backgroundLabel.append(background,'背景續煉');
+      const operationRow=document.createElement('div');
+      operationRow.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:5px;';
+      operationRow.append(mode,backgroundLabel);
+      get('row-run').before(operationRow);
+      const savePreferences=()=>{
+        if (panel.dataset.actor !== String(state.activeCharId)) return;
+        if (supplySession) {
+          mode.value=preferences.mode;
+          background.checked=preferences.background;
+          status('精煉進行中，請先停止再變更執行方式');
+          return;
+        }
+        try {
+          saveRefinePreferences(state.activeCharId,{mode:mode.value,background:background.checked});
+          preferences.mode=mode.value;preferences.background=background.checked;
+        } catch(error) {
+          mode.value=preferences.mode;background.checked=preferences.background;
+          status('偏好儲存失敗 · '+error.message);
+        }
+      };
+      mode.onchange=savePreferences;background.onchange=savePreferences;
       const source = document.createElement('select');
       source.setAttribute('aria-label', '裝備來源');
       source.append(new Option('倉庫裝備', 'warehouse'), new Option('身上裝備（背包與已穿戴）', 'backpack'));
@@ -116,9 +147,9 @@
       };
       get('stop').onclick=()=>{if(supplySession)supplySession.stop=true;};
       get('start').onclick=invoke(async()=>{
-        const opts={source:source.value,id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked,...readFilters()};
+        const opts={mode:mode.value,background:background.checked,source:source.value,id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked,...readFilters()};
         if(!opts.id || ![opts.min,opts.max,opts.target].every(Number.isInteger) || opts.target<1 || opts.target>10 || opts.min<0 || opts.max>9 || opts.max<opts.min || opts.min>=opts.target) throw Error('請先讀取裝備並確認精煉範圍');
-        await supplyRun(readBackpackContext(true),opts,status);
+        await beginSupplyRun(readBackpackContext(true),opts,status);
       });
       panel.showSmith=async uid=>{
         refinePack=await loadLootPack();
@@ -140,11 +171,12 @@
           const mode=get('mode').value, target=mode==='target'?+get('sgoal').value:skill;
           const uids=mode==='single'?[uid]:[...list.querySelectorAll('input:checked')].map(el=>+el.value);
           if(!uids.length || !Number.isInteger(target)||target<1||target>skill)throw Error('請確認武器與技能可達目標');
-          await supplyRun(readBackpackContext(true),{skill:true,uids,target,repeat:mode==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
+          await beginSupplyRun(readBackpackContext(true),{skill:true,background:background.checked,uids,target,repeat:mode==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
         });
       };
     }
     const skill=b.s.character.skills?.WS_WEAPONREFINE || 0;
+    syncRefineProgress();
     for(const r of b.rows){
       const container=b.modern?r.row:r.row.firstElementChild;
       if(!container)continue;

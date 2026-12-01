@@ -34,7 +34,10 @@ const context = {
     character: { skills: {} }
   }
 };
+const preferenceStore = new Map();
 Object.assign(w, {
+  GM_getValue:(key,fallback)=>preferenceStore.get(key)??fallback,
+  GM_setValue:(key,value)=>preferenceStore.set(key,value),
   readFiberForUi: fn => fn(),
   readBackpackContext: () => context,
   state: { activeCharId: 1 },
@@ -42,7 +45,7 @@ Object.assign(w, {
   loadLootPack: async () => pack,
   partyApiJson: async () => ({ storage: { items: [{ sid: 1, itemId: 10 }, { sid: 2, itemId: 11 }] } })
 });
-w.eval(supplySource + '\n' + source + ';window.__setSupplySession=v=>{supplySession=v;};mountSupplyControls();');
+w.eval(supplySource + '\n' + source + ';window.__setSupplySession=v=>{supplySession=v;};window.__getSupplySession=()=>supplySession;window.__progress=v=>{refineProgress=v;syncRefineProgress();};mountSupplyControls();');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
   const panel = w.document.querySelector('[data-roi-supply]');
@@ -108,5 +111,26 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   w.state.activeCharId = 1;
   w.eval('mountSupplyControls();');
   assert.equal(w.document.querySelectorAll('[data-roi-supply]').length, 1);
+  const method=panel.querySelector('[aria-label="精煉處理方式"]');
+  const background=panel.querySelector('[data-roi-refine-background]');
+  assert.equal(method.value,'same');assert.equal(background.checked,false);
+  method.value='one';method.dispatchEvent(new w.Event('change'));
+  background.checked=true;background.dispatchEvent(new w.Event('change'));
+  w.__setSupplySession({actor:1,background:true,stop:false});
+  const card=w.document.createElement('div');card.id='ro-hud-card';w.document.body.append(card);
+  w.__progress({actor:1,message:'背景續煉中 · 成功 1'});
+  const replacement=w.document.createElement('div');replacement.innerHTML='<input aria-label="搜尋物品">';
+  context.host.replaceWith(replacement);context.host=replacement;
+  w.eval('mountSupplyControls();');
+  const remounted=w.document.querySelector('[data-roi-supply]');
+  assert.equal(remounted.querySelector('[aria-label="精煉處理方式"]').value,'one');
+  assert.equal(remounted.querySelector('[data-roi-refine-background]').checked,true);
+  assert.match(remounted.querySelector('[role=status]').textContent,/背景續煉中/);
+  card.querySelector('button').click();
+  assert.equal(w.__getSupplySession().stop,true);
+  w.__setSupplySession(null);w.state.activeCharId=2;
+  w.eval('mountSupplyControls();');
+  assert.equal(w.document.querySelector('[data-roi-refine-background]').checked,false);
+  assert.equal(card.querySelector('[data-roi-refine-progress]').hidden,true);
   console.log('PASS 星號入口、條件勾選、名稱與ID搜尋、空結果、裝備圖示、身上來源、切角防護與重複掛載');
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => w.close());
