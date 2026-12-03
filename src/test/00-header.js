@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         RO Idle 便利助手｜測試版
+// @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
 // @version      3.5.14
-// @description  整合倉庫保護、跨城查價、掛機設定、全裝備精煉傷害標記、露天懸浮完整數值與插卡檢視及角色收支統計與個人 MVP 時刻表。
+// @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及 Ctrl／⌘ 快選。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
 // @grant        unsafeWindow
