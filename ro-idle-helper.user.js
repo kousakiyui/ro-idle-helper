@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手
 // @namespace    local.ro-idle.warehouse-helper
-// @version      3.5.14
+// @version      3.5.15
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及 Ctrl／⌘ 快選。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -1679,13 +1679,14 @@
 
   function showWarehouseSaleReview(f, saleBtn, items, sig) {
     const dlg = document.createElement('dialog');
-    dlg.style.cssText = 'width:min(540px,calc(100vw - 24px));max-height:80vh;padding:16px 18px;background:var(--roi-surface);color:var(--roi-text);border:1.5px solid #f59e0b;border-radius:12px;box-shadow:0 16px 48px var(--roi-shadow);font-size:13px;backdrop-filter:blur(10px);';
+    dlg.dataset.roiDialog = '';
+    dlg.style.cssText = 'width:min(540px,calc(100vw - 24px));max-height:80vh;padding:16px 18px;background:var(--roi-surface);color:var(--roi-text);border:1px solid var(--roi-frame);border-radius:var(--roi-radius);box-shadow:0 16px 48px var(--roi-shadow);font-size:13px;backdrop-filter:blur(10px);';
     dlg.innerHTML = `
-      <div style="font-weight:bold;font-size:15px;color:var(--roi-warning);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:8px;">🛡️ 倉庫待售清單核對（共 ${items.length} 項）</div>
-      <div style="max-height:48vh;overflow:auto;margin-bottom:10px;border:1px solid var(--roi-edge);border-radius:6px;padding:6px 10px;background:var(--roi-inset);"></div>
-      <div style="font-size:12px;color:var(--roi-text);margin-bottom:10px;"><span data-sale-caption></span>｜核對無誤後按「確認出售」，遊戲仍會顯示原生販售確認。</div>
+      <div style="font-weight:700;font-size:15px;color:var(--roi-title-text);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:8px;">🛡️ 倉庫待售清單核對（共 ${items.length} 項）</div>
+      <div style="max-height:48vh;overflow:auto;margin-bottom:10px;border:1px solid var(--roi-edge-soft);border-radius:var(--roi-radius-sm);padding:6px 10px;background:var(--roi-inset);scrollbar-width:thin;"></div>
+      <div style="font-size:12px;color:var(--roi-muted);margin-bottom:10px;"><span data-sale-caption></span>｜核對無誤後按「確認出售」，遊戲仍會顯示原生販售確認。</div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button type="button" class="xp-btn small" id="wh-rev-cancel">取消</button>
+        <button type="button" class="roi-btn" id="wh-rev-cancel">取消</button>
         <button type="button" class="roi-btn roi-btn-ok" id="wh-rev-ok">確認出售</button>
       </div>
     `;
@@ -2284,28 +2285,29 @@
     const boxName = fallbackName || WAREHOUSE_OPEN_BOXES.get(itemId) || `箱子 #${itemId}`;
     const stock = Number.isSafeInteger(fallbackStock) && fallbackStock > 0 ? fallbackStock : 1;
 
+    dlg.dataset.roiDialog = '';
     dlg.innerHTML = `
-      <div data-box-title style="font-weight:bold;font-size:15px;color:var(--roi-warning);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:10px;"></div>
+      <div data-box-title style="font-weight:700;font-size:15px;color:var(--roi-title-text);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:10px;"></div>
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;">
-        <span>倉庫現有 <b data-box-stock>${stock.toLocaleString('zh-TW')}</b> 個｜開啟數量：</span>
+        <span>倉庫現有 <b data-box-stock style="font-variant-numeric:tabular-nums;">${stock.toLocaleString('zh-TW')}</b> 個｜開啟數量：</span>
         <input type="number" data-box-qty class="xp-input" min="1" max="${stock}" value="${Math.min(stock, 10)}" style="width:72px;">
-        <button type="button" class="xp-btn small" data-box-preset="1">1</button>
-        <button type="button" class="xp-btn small" data-box-preset="5">5</button>
-        <button type="button" class="xp-btn small" data-box-preset="10">10</button>
-        <button type="button" class="xp-btn small" data-box-preset="50">50</button>
-        <button type="button" class="xp-btn small" data-box-preset="all">全部</button>
+        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="1">1</button>
+        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="5">5</button>
+        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="10">10</button>
+        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="50">50</button>
+        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="all">全部</button>
       </div>
       <label style="display:flex;align-items:center;gap:6px;margin-bottom:10px;cursor:pointer;">
-        <input type="checkbox" data-box-autodeposit checked> 開完自動將獲得物品存回倉庫（不影響背包原有物品）
+        <input type="checkbox" data-box-autodeposit checked style="accent-color:var(--roi-info);"> 開完自動將獲得物品存回倉庫（不影響背包原有物品）
       </label>
-      <div data-box-status role="status" style="padding:6px 8px;margin-bottom:10px;background:var(--roi-panel);border:1px solid var(--roi-edge);border-radius:6px;font-size:12px;color:var(--roi-info);">
+      <div data-box-status role="status" style="padding:6px 9px;margin-bottom:10px;background:var(--roi-info-soft);border:1px solid color-mix(in srgb,var(--roi-info) 28%,var(--roi-edge-soft));border-radius:var(--roi-radius-sm);font-size:12px;color:var(--roi-info);">
         準備就緒：按下「開始開箱」會自動背景領箱、開箱並將開出的物品存回倉庫。
       </div>
-      <div data-box-loot style="max-height:38vh;overflow:auto;margin-bottom:12px;border:1px solid var(--roi-edge);border-radius:6px;padding:6px 10px;background:var(--roi-inset);font-size:12px;">
+      <div data-box-loot style="max-height:38vh;overflow:auto;margin-bottom:12px;border:1px solid var(--roi-edge-soft);border-radius:var(--roi-radius-sm);padding:6px 10px;background:var(--roi-inset);font-size:12px;scrollbar-width:thin;">
         <span style="color:var(--roi-muted);">尚無開箱紀錄</span>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button type="button" class="xp-btn small" data-box-close>關閉</button>
+        <button type="button" class="roi-btn" data-box-close>關閉</button>
         <button type="button" class="roi-btn roi-btn-danger" data-box-stop style="display:none;">⏹ 停止</button>
         <button type="button" class="roi-btn roi-btn-primary" data-box-start>🚀 開始開箱</button>
       </div>
@@ -4136,9 +4138,9 @@
               '<button type="button" class="roi-btn roi-rf-btn" data-load>讀取倉庫</button>' +
             '</div>' +
             '<div class="roi-rf-row" data-row-run>' +
-              '<label class="roi-rf-field"><span class="roi-rf-lbl">起始</span>+<input data-min type="number" min="0" max="9" value="0"></label>' +
-              '<span>～</span>' +
-              '<input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9">' +
+              '<span class="roi-rf-range"><label class="roi-rf-field"><span class="roi-rf-lbl">起始</span>+<input data-min type="number" min="0" max="9" value="0"></label>' +
+              '<span aria-hidden="true">～</span>' +
+              '+<input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9"></span>' +
               '<label class="roi-rf-field"><span class="roi-rf-lbl">目標</span>+<input data-target type="number" min="1" max="10" value="6"></label>' +
               '<label class="roi-rf-field"><span class="roi-rf-lbl">方式</span><select aria-label="精煉處理方式" data-refine-mode><option value="same">原生批量</option><option value="one">逐件精煉</option></select></label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-rich>安全值以上用濃縮礦</label>' +
@@ -4185,11 +4187,17 @@
       const star = document.createElement('span');
       star.textContent = '★';
       star.style.color = '#facc15';
+      star.style.textShadow = '0 1px 1px rgba(0,0,0,.35)';
       summary.append(star, ' 背包精煉大師');
       b.host.prepend(panel);
       const get=k=>panel.querySelector('[data-'+k+']');
-      const status=msg=>{panel.querySelector('[role=status]').textContent=msg;};
-      const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message);}};
+      const status=(msg, isError = false)=>{
+        const el = panel.querySelector('[role=status]');
+        el.textContent = msg;
+        if (isError || /^已停止|^偏好儲存失敗/.test(String(msg))) el.dataset.state = 'error';
+        else delete el.dataset.state;
+      };
+      const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message, true);}};
       const preferences = readRefinePreferences(state.activeCharId);
       const mode = get('refine-mode');
       mode.value = preferences.mode;
@@ -4225,12 +4233,13 @@
       const updatePreview = () => {
         const preview = get('preview');
         const id = Number(get('item').value);
-        if (!id || !loadedItems.length) { preview.textContent = ''; return; }
+        if (!id || !loadedItems.length) { preview.textContent = ''; delete preview.dataset.state; return; }
         const min = +get('min').value, max = +get('max').value, target = +get('target').value;
         const filters = readFilters();
         const matched = loadedItems.filter(x => x.itemId === id && refineFilterMatch(x, filters, loadedWorn) &&
           (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target);
         preview.textContent = matched.length ? `符合 ${matched.length} 件` : '目前範圍無符合裝備';
+        preview.dataset.state = matched.length ? 'match' : 'empty';
       };
       const renderChoices = () => {
         const previous = get('item').value;
@@ -4238,6 +4247,13 @@
         const ids = availableIds.filter(id => String(id).includes(query) ||
           (refinePack?.items?.get(id)?.name || '').toLocaleLowerCase().includes(query));
         get('item').replaceChildren(...ids.map(id => new Option(refinePack?.items?.get(id)?.name || ('#' + id), id)));
+        const emptyNote = !ids.length && loadedItems.length ? (query ? '找不到符合關鍵字的裝備' : '無可精煉裝備') : '';
+        get('item').title = emptyNote;
+        if (emptyNote) {
+          const preview = get('preview');
+          preview.textContent = emptyNote;
+          preview.dataset.state = 'empty';
+        }
         if (ids.some(id => String(id) === previous)) get('item').value = previous;
         get('item').dispatchEvent(new Event('change'));
       };
@@ -5385,7 +5401,7 @@
         --roi-frame:var(--win-border,#7d8fbc);
         --roi-title:var(--title-2,#dbe4f5); --roi-title-text:var(--title-text,#1d2d5a);
         --roi-text:var(--text,#1b1b1b);
-        --roi-muted:color-mix(in srgb,var(--roi-text) 62%,var(--roi-surface));
+        --roi-muted:color-mix(in srgb,var(--roi-text) 72%,var(--roi-surface));
         --roi-info:#165587; --roi-warning:#854009; --roi-success:#136039;
         --roi-danger:#a5222d; --roi-damage:#9d2664; --roi-shadow:rgba(15,23,42,.18);
         --roi-info-soft:color-mix(in srgb,var(--roi-info) 13%,var(--roi-surface));
@@ -5409,7 +5425,7 @@
         --roi-frame:var(--win-border,#4a5673);
         --roi-title:var(--title-2,#293145); --roi-title-text:var(--title-text,#dce4f7);
         --roi-text:var(--text,#e2e8f0);
-        --roi-muted:color-mix(in srgb,var(--roi-text) 64%,var(--roi-surface));
+        --roi-muted:color-mix(in srgb,var(--roi-text) 74%,var(--roi-surface));
         --roi-info:#93c5fd; --roi-warning:#fde047; --roi-success:#86efac;
         --roi-danger:#fda4af; --roi-damage:#f9a8d4; --roi-shadow:rgba(0,0,0,.55);
         --roi-info-soft:color-mix(in srgb,var(--roi-info) 16%,var(--roi-surface));
@@ -5422,7 +5438,13 @@
         --roi-ref-4:#93c5fd; --roi-ref-5:#6ee7b7; --roi-ref-6:#bef264;
         --roi-ref-7:#fde047; --roi-ref-8:#fdba74; --roi-ref-9:#fda4af; --roi-ref-10:#ff91ad;
       }
-      #ro-helper-hud, #roi-helper-mvp-panel, [data-roi-party-move-dialog] { color-scheme:var(--roi-scheme); }
+      #ro-helper-hud, #roi-helper-mvp-panel, [data-roi-party-move-dialog], [data-roi-dialog] { color-scheme:var(--roi-scheme); }
+      dialog[data-roi-dialog]::backdrop, dialog[data-roi-party-move-dialog]::backdrop { background:rgba(15,23,42,.45); backdrop-filter:blur(2px); }
+      .roi-btn:focus-visible, .ro-tab:focus-visible, #ro-min-btn:focus-visible, #ro-fab:focus-visible,
+      #pane-cfg :is(input,select,textarea):focus-visible, #pane-lot select:focus-visible { outline:2px solid var(--roi-info); outline-offset:2px; }
+      @media (prefers-reduced-motion:reduce) {
+        .roi-btn, .ro-tab, .ro-char-row, .roi-rf-chip, .roi-rf-weapon-item, [data-roi-supply] > summary::before { transition:none !important; }
+      }
       .roi-btn { display:inline-flex; align-items:center; justify-content:center; gap:4px; padding:5px 10px; border-radius:var(--roi-radius-sm); border:1px solid var(--roi-edge); background:var(--roi-btn-bg); color:var(--roi-text); font:inherit; font-size:12px; font-weight:600; line-height:1.25; cursor:pointer; transition:background .15s ease, border-color .15s ease, color .15s ease, transform .1s ease; }
       .roi-btn:hover { background:var(--roi-hover); border-color:var(--roi-frame); }
       .roi-btn:active { transform:translateY(0.5px); }
@@ -5494,7 +5516,8 @@
       .ro-tab.active { color:var(--roi-title-text); border-bottom-color:var(--roi-info); background:var(--roi-surface); font-weight:700; }
       .ro-pane { display:none; padding:10px 11px 11px; max-height:420px; overflow-y:auto; touch-action:pan-y; scrollbar-width:thin; }
       .ro-pane.active { display:block; }
-      .ro-box { background:var(--roi-panel); border:1px solid var(--roi-edge-soft); border-radius:8px; padding:8px 10px; }
+      .ro-box { background:var(--roi-panel); border:1px solid var(--roi-edge-soft); border-radius:8px; padding:8px 10px; transition:border-color .15s ease; }
+      #roi-hud-metrics .ro-box:hover { border-color:var(--roi-edge); }
       #roi-hud-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-bottom:8px; }
       #roi-hud-metrics[data-columns="one"] { grid-template-columns:minmax(0,1fr); }
       @media (max-width:420px) {
@@ -5535,9 +5558,12 @@
       .roi-rf-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; padding-bottom:5px; border-bottom:1px solid var(--roi-edge-soft); }
       .roi-rf-title { display:inline-flex; align-items:center; gap:5px; font-weight:700; font-size:12px; color:var(--roi-title-text); }
       .roi-rf-head-meta { display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:var(--roi-muted); }
-      .roi-rf-badge { display:inline-flex; align-items:center; padding:1px 7px; border-radius:999px; background:var(--roi-inset); border:1px solid var(--roi-edge-soft); color:var(--roi-muted); font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; }
+      .roi-rf-badge { display:inline-flex; align-items:center; padding:1px 8px; border-radius:999px; background:var(--roi-inset); border:1px solid var(--roi-edge-soft); color:var(--roi-muted); font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .roi-rf-badge[data-state="match"] { background:var(--roi-ok-soft); border-color:color-mix(in srgb,var(--roi-success) 42%,var(--roi-edge-soft)); color:var(--roi-success); }
+      .roi-rf-badge[data-state="empty"] { background:var(--roi-warn-soft); border-color:color-mix(in srgb,var(--roi-warning) 42%,var(--roi-edge-soft)); color:var(--roi-warning); }
       .roi-rf-badge:empty { display:none; }
       .roi-rf-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+      .roi-rf-range { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
       .roi-rf-field { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
       .roi-rf-lbl { color:var(--roi-muted); font-size:11.5px; font-weight:600; }
       .roi-rf-item-box { display:inline-flex; align-items:center; gap:5px; flex:1 1 170px; min-width:140px; }
@@ -5549,7 +5575,7 @@
       .roi-rf-body input[type="number"] { width:44px; text-align:center; padding:0 3px; font-variant-numeric:tabular-nums; }
       .roi-rf-body input[type="number"]:disabled { opacity:.5; cursor:not-allowed; }
       .roi-rf-body input[type="checkbox"] { margin:0; accent-color:var(--roi-info); cursor:pointer; }
-      .roi-rf-chip { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; border:1px solid var(--roi-edge-soft); background:var(--roi-inset); color:var(--roi-text); font-size:11.5px; line-height:1.4; cursor:pointer; user-select:none; transition:background .15s ease, border-color .15s ease, color .15s ease; }
+      .roi-rf-chip { display:inline-flex; align-items:center; gap:4px; min-height:26px; padding:2px 9px; border-radius:999px; border:1px solid var(--roi-edge-soft); background:var(--roi-inset); color:var(--roi-text); font-size:11.5px; line-height:1.4; white-space:nowrap; cursor:pointer; user-select:none; transition:background .15s ease, border-color .15s ease, color .15s ease; }
       .roi-rf-chip:hover { border-color:var(--roi-edge); background:var(--roi-hover); }
       .roi-rf-chip:has(input:checked) { background:var(--roi-info-soft); border-color:color-mix(in srgb,var(--roi-info) 45%,var(--roi-edge)); color:var(--roi-info); font-weight:600; }
       .roi-rf-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding-top:2px; }
@@ -5560,8 +5586,10 @@
       .roi-rf-weapon-item:has(input:checked) { background:var(--roi-info-soft); border-color:color-mix(in srgb,var(--roi-info) 48%,var(--roi-edge)); }
       .roi-rf-weapon-lv { flex:none; font-weight:700; font-variant-numeric:tabular-nums; color:var(--roi-info); }
       .roi-rf-weapon-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-      .roi-rf-status { padding:5px 8px; border-radius:5px; background:var(--roi-info-soft); border:1px solid color-mix(in srgb,var(--roi-info) 28%,var(--roi-edge-soft)); font-size:11.5px; color:var(--roi-info); line-height:1.4; }
+      .roi-rf-status { padding:6px 9px; border-radius:6px; background:var(--roi-info-soft); border:1px solid color-mix(in srgb,var(--roi-info) 28%,var(--roi-edge-soft)); font-size:11.5px; color:var(--roi-info); line-height:1.4; }
+      .roi-rf-status[data-state="error"] { background:var(--roi-danger-soft); border-color:color-mix(in srgb,var(--roi-danger) 38%,var(--roi-edge-soft)); color:var(--roi-danger); }
       .roi-rf-status:empty { display:none; }
+      #c-settings-status:not(:empty) { padding:5px 8px; margin-bottom:8px; border-radius:6px; background:var(--roi-warn-soft); border:1px solid color-mix(in srgb,var(--roi-warning) 35%,var(--roi-edge-soft)); font-size:11.5px; }
       [data-roi-hammer] { margin-left:6px; padding:1px 6px; font-size:11.5px; line-height:1.25; }
       [data-roi-refine-progress] { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border-top:1px solid var(--roi-edge); background:var(--roi-info-soft); font-size:11.5px; color:var(--roi-info); line-height:1.35; }
       [data-roi-refine-progress] > span { flex:1; min-width:0; overflow-wrap:anywhere; }
@@ -5573,18 +5601,18 @@
     const initialMetrics = state[hudMetricPrefKey()];
     const metricKeys = [...new Set([...initialMetrics, ...Object.keys(hudMetricLabels)])];
     hud.innerHTML = `
-      <div id="ro-fab" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
+      <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.14</span>
-          <button id="ro-min-btn" title="收合視窗">━</button>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.15</span>
+          <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
-        <div class="ro-tabs">
-          <div class="ro-tab active" data-t="tel">📊 效率</div>
+        <div class="ro-tabs" role="tablist" aria-label="助手分頁">
+          <div class="ro-tab active" role="tab" tabindex="0" aria-selected="true" data-t="tel">📊 效率</div>
           <span data-roi-mvp-slot></span>
-          <div class="ro-tab" data-t="chr">👥 分身</div>
-          <div class="ro-tab" data-t="lot">🎒 掉寶</div>
-          <div class="ro-tab" data-t="cfg">⚙️ 設定</div>
+          <div class="ro-tab" role="tab" tabindex="0" aria-selected="false" data-t="chr">👥 分身</div>
+          <div class="ro-tab" role="tab" tabindex="0" aria-selected="false" data-t="lot">🎒 掉寶</div>
+          <div class="ro-tab" role="tab" tabindex="0" aria-selected="false" data-t="cfg">⚙️ 設定</div>
         </div>
         <div class="ro-pane active" id="pane-tel">
           <div class="ro-char-bar">
@@ -5640,8 +5668,8 @@
               ${Object.entries(hudMetricLabels).map(([key, label]) =>
                 `<div data-ro-metric-setting="${key}">
                   <label><input type="checkbox" data-ro-metric-pref="${key}"> ${label}</label>
-                  <button type="button" class="xp-btn small" aria-label="${label}上移" data-ro-metric-move="-1">↑</button>
-                  <button type="button" class="xp-btn small" aria-label="${label}下移" data-ro-metric-move="1">↓</button>
+                  <button type="button" class="roi-btn" style="padding:2px 7px;font-size:11px;" aria-label="${label}上移" data-ro-metric-move="-1">↑</button>
+                  <button type="button" class="roi-btn" style="padding:2px 7px;font-size:11px;" aria-label="${label}下移" data-ro-metric-move="1">↓</button>
                 </div>`).join('')}
             </div>
           </fieldset>
@@ -5805,16 +5833,32 @@
       document.getElementById('ro-fab').style.display = m ? 'flex' : 'none';
       fitHud();
     };
+    const fabEl = document.getElementById('ro-fab');
     bindDrag(document.getElementById('ro-drag'), null);
-    bindDrag(document.getElementById('ro-fab'), () => setMin(false));
+    bindDrag(fabEl, () => setMin(false));
+    fabEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setMin(false); }
+    });
     document.getElementById('ro-min-btn').onclick = () => setMin(true);
 
-    hud.querySelectorAll('.ro-tab[data-t]').forEach((t) => t.onclick = () => {
-      hud.querySelectorAll('.ro-tab,.ro-pane').forEach((x) => x.classList.remove('active'));
-      t.classList.add('active'); document.getElementById('pane-' + t.dataset.t).classList.add('active');
+    const activateTab = (t) => {
+      hud.querySelectorAll('.ro-tab[data-t]').forEach((x) => {
+        x.classList.remove('active');
+        x.setAttribute('aria-selected', 'false');
+      });
+      hud.querySelectorAll('.ro-pane').forEach((x) => x.classList.remove('active'));
+      t.classList.add('active');
+      t.setAttribute('aria-selected', 'true');
+      document.getElementById('pane-' + t.dataset.t).classList.add('active');
       if (t.dataset.t === 'cfg') syncHudSettings();
       if (t.dataset.t === 'lot') renderMvpHistory();
       if (t.dataset.t === 'chr') renderChars();
+    };
+    hud.querySelectorAll('.ro-tab[data-t]').forEach((t) => {
+      t.onclick = () => activateTab(t);
+      t.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateTab(t); }
+      });
     });
 
     const settings = hud.querySelector('#pane-cfg');
@@ -7001,6 +7045,7 @@
         color: var(--roi-muted);
         font-size: 12px;
         font-weight: 600;
+        white-space: nowrap;
       }
       #roi-helper-mvp-panel .filter-chip:hover {
         border-color: var(--roi-frame);
@@ -7066,11 +7111,24 @@
         font-size: 12.5px;
       }
       #roi-helper-mvp-panel .mvp-rotation > summary {
+        display: flex;
+        align-items: center;
+        gap: 6px;
         cursor: pointer;
         font-weight: 700;
         color: var(--roi-title-text);
         user-select: none;
+        list-style: none;
       }
+      #roi-helper-mvp-panel .mvp-rotation > summary::-webkit-details-marker { display: none; }
+      #roi-helper-mvp-panel .mvp-rotation > summary::before {
+        content: '▸';
+        display: inline-block;
+        font-size: 11px;
+        color: var(--roi-muted);
+        transition: transform .15s ease;
+      }
+      #roi-helper-mvp-panel .mvp-rotation[open] > summary::before { transform: rotate(90deg); }
       #roi-helper-mvp-panel .mvp-rotation-list {
         max-height: 24vh;
         overflow: auto;
@@ -7251,6 +7309,7 @@
         font-size: 11px;
         font-weight: 700;
         font-variant-numeric: tabular-nums;
+        white-space: nowrap;
         background: var(--roi-surface);
         color: var(--roi-muted);
         border: 1px solid var(--roi-edge-soft);
@@ -7382,6 +7441,17 @@
         border-radius: 9px;
       }
 
+      #roi-helper-mvp-panel .mvp-travel {
+        display: grid;
+        gap: 6px;
+        padding: 0 16px;
+        font-size: 12px;
+      }
+      #roi-helper-mvp-panel .mvp-travel:has([role="status"]:not(:empty)) {
+        padding: 8px 16px;
+        background: var(--roi-inset);
+        border-top: 1px solid var(--roi-edge-soft);
+      }
       #roi-helper-mvp-panel footer {
         display: flex;
         align-items: center;
@@ -7390,6 +7460,9 @@
         padding: 9px 16px;
         background: var(--roi-panel);
         border-top: 1px solid var(--roi-edge-soft);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #roi-helper-mvp-panel button, #roi-helper-mvp-panel article.mvp-card, #roi-helper-mvp-panel .mvp-rotation > summary::before { transition: none; }
       }
 
       @media (max-width: 560px) {
@@ -7435,16 +7508,17 @@
     close.type = 'button';
 
     let refreshTimer;
-    function closeRadar() {
+    function closeRadar(returnFocus = false) {
       if (!isRadarOpen()) return;
       panel.removeAttribute('open');
       panel.hidden = true;
       open.setAttribute('aria-expanded', 'false');
       clearInterval(refreshTimer);
       portraits.disconnect();
+      if (returnFocus && open.isConnected) open.focus({ preventScroll: true });
     }
 
-    close.onclick = closeRadar;
+    close.onclick = () => closeRadar(true);
 
     const headerActions = node('div', null, 'header-actions');
     headerActions.append(refresh, close);
@@ -7537,8 +7611,7 @@
     travelCancel.hidden = true;
     const travelResults = node('div');
     travelResults.style.cssText = 'max-height:22vh;overflow:auto;';
-    const travel = node('section');
-    travel.style.cssText = 'display:grid;gap:4px;padding:0 16px;';
+    const travel = node('section', null, 'mvp-travel');
     travel.append(travelStatus, travelResults, travelCancel);
     panel.append(header, toolbar, results, travel, footer);
     document.body.append(panel);
@@ -8166,6 +8239,9 @@
       open.setAttribute('aria-expanded', 'true');
       render();
       positionPanel();
+      if (!document.activeElement || !panel.contains(document.activeElement)) {
+        searchInput.focus({ preventScroll: true });
+      }
       clearInterval(refreshTimer);
       refreshTimer = window.setInterval(() => {
         if (isRadarOpen() && !document.hidden) render(captureBackground());
@@ -8191,7 +8267,7 @@
     }, true);
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && isRadarOpen()) closeRadar();
+      if (e.key === 'Escape' && isRadarOpen()) closeRadar(true);
     });
 
     // One controller owns the entire rotation, including the interval between party moves.
