@@ -23,9 +23,9 @@
               '<button type="button" class="roi-btn roi-rf-btn" data-load>讀取倉庫</button>' +
             '</div>' +
             '<div class="roi-rf-row" data-row-run>' +
-              '<label class="roi-rf-field"><span class="roi-rf-lbl">起始</span>+<input data-min type="number" min="0" max="9" value="0"></label>' +
-              '<span>～</span>' +
-              '<input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9">' +
+              '<span class="roi-rf-range"><label class="roi-rf-field"><span class="roi-rf-lbl">起始</span>+<input data-min type="number" min="0" max="9" value="0"></label>' +
+              '<span aria-hidden="true">～</span>' +
+              '+<input aria-label="最高起始精煉" data-max type="number" min="0" max="9" value="9"></span>' +
               '<label class="roi-rf-field"><span class="roi-rf-lbl">目標</span>+<input data-target type="number" min="1" max="10" value="6"></label>' +
               '<label class="roi-rf-field"><span class="roi-rf-lbl">方式</span><select aria-label="精煉處理方式" data-refine-mode><option value="same">原生批量</option><option value="one">逐件精煉</option></select></label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-rich>安全值以上用濃縮礦</label>' +
@@ -72,11 +72,17 @@
       const star = document.createElement('span');
       star.textContent = '★';
       star.style.color = '#facc15';
+      star.style.textShadow = '0 1px 1px rgba(0,0,0,.35)';
       summary.append(star, ' 背包精煉大師');
       b.host.prepend(panel);
       const get=k=>panel.querySelector('[data-'+k+']');
-      const status=msg=>{panel.querySelector('[role=status]').textContent=msg;};
-      const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message);}};
+      const status=(msg, isError = false)=>{
+        const el = panel.querySelector('[role=status]');
+        el.textContent = msg;
+        if (isError || /^已停止|^偏好儲存失敗/.test(String(msg))) el.dataset.state = 'error';
+        else delete el.dataset.state;
+      };
+      const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message, true);}};
       const preferences = readRefinePreferences(state.activeCharId);
       const mode = get('refine-mode');
       mode.value = preferences.mode;
@@ -112,12 +118,13 @@
       const updatePreview = () => {
         const preview = get('preview');
         const id = Number(get('item').value);
-        if (!id || !loadedItems.length) { preview.textContent = ''; return; }
+        if (!id || !loadedItems.length) { preview.textContent = ''; delete preview.dataset.state; return; }
         const min = +get('min').value, max = +get('max').value, target = +get('target').value;
         const filters = readFilters();
         const matched = loadedItems.filter(x => x.itemId === id && refineFilterMatch(x, filters, loadedWorn) &&
           (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target);
         preview.textContent = matched.length ? `符合 ${matched.length} 件` : '目前範圍無符合裝備';
+        preview.dataset.state = matched.length ? 'match' : 'empty';
       };
       const renderChoices = () => {
         const previous = get('item').value;
@@ -125,6 +132,13 @@
         const ids = availableIds.filter(id => String(id).includes(query) ||
           (refinePack?.items?.get(id)?.name || '').toLocaleLowerCase().includes(query));
         get('item').replaceChildren(...ids.map(id => new Option(refinePack?.items?.get(id)?.name || ('#' + id), id)));
+        const emptyNote = !ids.length && loadedItems.length ? (query ? '找不到符合關鍵字的裝備' : '無可精煉裝備') : '';
+        get('item').title = emptyNote;
+        if (emptyNote) {
+          const preview = get('preview');
+          preview.textContent = emptyNote;
+          preview.dataset.state = 'empty';
+        }
         if (ids.some(id => String(id) === previous)) get('item').value = previous;
         get('item').dispatchEvent(new Event('change'));
       };

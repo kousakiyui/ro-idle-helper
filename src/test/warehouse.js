@@ -260,13 +260,14 @@
 
   function showWarehouseSaleReview(f, saleBtn, items, sig) {
     const dlg = document.createElement('dialog');
-    dlg.style.cssText = 'width:min(540px,calc(100vw - 24px));max-height:80vh;padding:16px 18px;background:var(--roi-surface);color:var(--roi-text);border:1.5px solid #f59e0b;border-radius:12px;box-shadow:0 16px 48px var(--roi-shadow);font-size:13px;backdrop-filter:blur(10px);';
+    dlg.dataset.roiDialog = '';
+    dlg.style.cssText = 'width:min(540px,calc(100vw - 24px));max-height:80vh;padding:16px 18px;background:var(--roi-surface);color:var(--roi-text);border:1px solid var(--roi-frame);border-radius:var(--roi-radius);box-shadow:0 16px 48px var(--roi-shadow);font-size:13px;backdrop-filter:blur(10px);';
     dlg.innerHTML = `
-      <div style="font-weight:bold;font-size:15px;color:var(--roi-warning);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:8px;">🛡️ 倉庫待售清單核對（共 ${items.length} 項）</div>
-      <div style="max-height:48vh;overflow:auto;margin-bottom:10px;border:1px solid var(--roi-edge);border-radius:6px;padding:6px 10px;background:var(--roi-inset);"></div>
-      <div style="font-size:12px;color:var(--roi-text);margin-bottom:10px;"><span data-sale-caption></span>｜核對無誤後按「確認出售」，遊戲仍會顯示原生販售確認。</div>
+      <div style="font-weight:700;font-size:15px;color:var(--roi-title-text);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:8px;">🛡️ 倉庫待售清單核對（共 ${items.length} 項）</div>
+      <div style="max-height:48vh;overflow:auto;margin-bottom:10px;border:1px solid var(--roi-edge-soft);border-radius:var(--roi-radius-sm);padding:6px 10px;background:var(--roi-inset);scrollbar-width:thin;"></div>
+      <div style="font-size:12px;color:var(--roi-muted);margin-bottom:10px;"><span data-sale-caption></span>｜核對無誤後按「確認出售」，遊戲仍會顯示原生販售確認。</div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button type="button" class="xp-btn small" id="wh-rev-cancel">取消</button>
+        <button type="button" class="roi-btn" id="wh-rev-cancel">取消</button>
         <button type="button" class="roi-btn roi-btn-ok" id="wh-rev-ok">確認出售</button>
       </div>
     `;
@@ -865,28 +866,29 @@
     const boxName = fallbackName || WAREHOUSE_OPEN_BOXES.get(itemId) || `箱子 #${itemId}`;
     const stock = Number.isSafeInteger(fallbackStock) && fallbackStock > 0 ? fallbackStock : 1;
 
+    dlg.dataset.roiDialog = '';
     dlg.innerHTML = `
-      <div data-box-title style="font-weight:bold;font-size:15px;color:var(--roi-warning);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:10px;"></div>
+      <div data-box-title style="font-weight:700;font-size:15px;color:var(--roi-title-text);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:10px;"></div>
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;">
-        <span>倉庫現有 <b data-box-stock>${stock.toLocaleString('zh-TW')}</b> 個｜開啟數量：</span>
+        <span>倉庫現有 <b data-box-stock style="font-variant-numeric:tabular-nums;">${stock.toLocaleString('zh-TW')}</b> 個｜開啟數量：</span>
         <input type="number" data-box-qty class="xp-input" min="1" max="${stock}" value="${Math.min(stock, 10)}" style="width:72px;">
-        <button type="button" class="xp-btn small" data-box-preset="1">1</button>
-        <button type="button" class="xp-btn small" data-box-preset="5">5</button>
-        <button type="button" class="xp-btn small" data-box-preset="10">10</button>
-        <button type="button" class="xp-btn small" data-box-preset="50">50</button>
-        <button type="button" class="xp-btn small" data-box-preset="all">全部</button>
+        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="1">1</button>
+        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="5">5</button>
+        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="10">10</button>
+        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="50">50</button>
+        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="all">全部</button>
       </div>
       <label style="display:flex;align-items:center;gap:6px;margin-bottom:10px;cursor:pointer;">
-        <input type="checkbox" data-box-autodeposit checked> 開完自動將獲得物品存回倉庫（不影響背包原有物品）
+        <input type="checkbox" data-box-autodeposit checked style="accent-color:var(--roi-info);"> 開完自動將獲得物品存回倉庫（不影響背包原有物品）
       </label>
-      <div data-box-status role="status" style="padding:6px 8px;margin-bottom:10px;background:var(--roi-panel);border:1px solid var(--roi-edge);border-radius:6px;font-size:12px;color:var(--roi-info);">
+      <div data-box-status role="status" style="padding:6px 9px;margin-bottom:10px;background:var(--roi-info-soft);border:1px solid color-mix(in srgb,var(--roi-info) 28%,var(--roi-edge-soft));border-radius:var(--roi-radius-sm);font-size:12px;color:var(--roi-info);">
         準備就緒：按下「開始開箱」會自動背景領箱、開箱並將開出的物品存回倉庫。
       </div>
-      <div data-box-loot style="max-height:38vh;overflow:auto;margin-bottom:12px;border:1px solid var(--roi-edge);border-radius:6px;padding:6px 10px;background:var(--roi-inset);font-size:12px;">
+      <div data-box-loot style="max-height:38vh;overflow:auto;margin-bottom:12px;border:1px solid var(--roi-edge-soft);border-radius:var(--roi-radius-sm);padding:6px 10px;background:var(--roi-inset);font-size:12px;scrollbar-width:thin;">
         <span style="color:var(--roi-muted);">尚無開箱紀錄</span>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button type="button" class="xp-btn small" data-box-close>關閉</button>
+        <button type="button" class="roi-btn" data-box-close>關閉</button>
         <button type="button" class="roi-btn roi-btn-danger" data-box-stop style="display:none;">⏹ 停止</button>
         <button type="button" class="roi-btn roi-btn-primary" data-box-start>🚀 開始開箱</button>
       </div>

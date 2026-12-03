@@ -236,6 +236,7 @@
         color: var(--roi-muted);
         font-size: 12px;
         font-weight: 600;
+        white-space: nowrap;
       }
       #roi-helper-mvp-panel .filter-chip:hover {
         border-color: var(--roi-frame);
@@ -301,11 +302,24 @@
         font-size: 12.5px;
       }
       #roi-helper-mvp-panel .mvp-rotation > summary {
+        display: flex;
+        align-items: center;
+        gap: 6px;
         cursor: pointer;
         font-weight: 700;
         color: var(--roi-title-text);
         user-select: none;
+        list-style: none;
       }
+      #roi-helper-mvp-panel .mvp-rotation > summary::-webkit-details-marker { display: none; }
+      #roi-helper-mvp-panel .mvp-rotation > summary::before {
+        content: '▸';
+        display: inline-block;
+        font-size: 11px;
+        color: var(--roi-muted);
+        transition: transform .15s ease;
+      }
+      #roi-helper-mvp-panel .mvp-rotation[open] > summary::before { transform: rotate(90deg); }
       #roi-helper-mvp-panel .mvp-rotation-list {
         max-height: 24vh;
         overflow: auto;
@@ -486,6 +500,7 @@
         font-size: 11px;
         font-weight: 700;
         font-variant-numeric: tabular-nums;
+        white-space: nowrap;
         background: var(--roi-surface);
         color: var(--roi-muted);
         border: 1px solid var(--roi-edge-soft);
@@ -617,6 +632,17 @@
         border-radius: 9px;
       }
 
+      #roi-helper-mvp-panel .mvp-travel {
+        display: grid;
+        gap: 6px;
+        padding: 0 16px;
+        font-size: 12px;
+      }
+      #roi-helper-mvp-panel .mvp-travel:has([role="status"]:not(:empty)) {
+        padding: 8px 16px;
+        background: var(--roi-inset);
+        border-top: 1px solid var(--roi-edge-soft);
+      }
       #roi-helper-mvp-panel footer {
         display: flex;
         align-items: center;
@@ -625,6 +651,9 @@
         padding: 9px 16px;
         background: var(--roi-panel);
         border-top: 1px solid var(--roi-edge-soft);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #roi-helper-mvp-panel button, #roi-helper-mvp-panel article.mvp-card, #roi-helper-mvp-panel .mvp-rotation > summary::before { transition: none; }
       }
 
       @media (max-width: 560px) {
@@ -670,16 +699,17 @@
     close.type = 'button';
 
     let refreshTimer;
-    function closeRadar() {
+    function closeRadar(returnFocus = false) {
       if (!isRadarOpen()) return;
       panel.removeAttribute('open');
       panel.hidden = true;
       open.setAttribute('aria-expanded', 'false');
       clearInterval(refreshTimer);
       portraits.disconnect();
+      if (returnFocus && open.isConnected) open.focus({ preventScroll: true });
     }
 
-    close.onclick = closeRadar;
+    close.onclick = () => closeRadar(true);
 
     const headerActions = node('div', null, 'header-actions');
     headerActions.append(refresh, close);
@@ -772,8 +802,7 @@
     travelCancel.hidden = true;
     const travelResults = node('div');
     travelResults.style.cssText = 'max-height:22vh;overflow:auto;';
-    const travel = node('section');
-    travel.style.cssText = 'display:grid;gap:4px;padding:0 16px;';
+    const travel = node('section', null, 'mvp-travel');
     travel.append(travelStatus, travelResults, travelCancel);
     panel.append(header, toolbar, results, travel, footer);
     document.body.append(panel);
@@ -1401,6 +1430,9 @@
       open.setAttribute('aria-expanded', 'true');
       render();
       positionPanel();
+      if (!document.activeElement || !panel.contains(document.activeElement)) {
+        searchInput.focus({ preventScroll: true });
+      }
       clearInterval(refreshTimer);
       refreshTimer = window.setInterval(() => {
         if (isRadarOpen() && !document.hidden) render(captureBackground());
@@ -1426,7 +1458,7 @@
     }, true);
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && isRadarOpen()) closeRadar();
+      if (e.key === 'Escape' && isRadarOpen()) closeRadar(true);
     });
 
     // One controller owns the entire rotation, including the interval between party moves.
