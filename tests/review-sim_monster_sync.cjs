@@ -142,6 +142,35 @@ try {
     assert.equal(changes.length, 4);
     assert.deepEqual(props.draft.monsterRules.map((rule) => rule.monsterId), [30, 10, 40, 50, 80]);
   });
+  check('八種批次按鈕獨立套用動作與逃生，保留順序及其他條件', () => {
+    const toolbar = document.querySelector('[data-roi-mon-modes]');
+    assert.equal(document.querySelectorAll('[data-roi-mon-modes]').length, 1);
+    const buttons = [...toolbar.querySelectorAll('button')];
+    assert.equal(buttons.length, 8);
+    props.draft = initial;
+    for (const [index, action] of ['attack', 'priority', 'defend', 'lure'].entries()) {
+      buttons[index].click();
+      assert.ok(props.draft.monsterRules.every(rule => rule.action === action));
+      assert.deepEqual(props.draft.monsterRules.map(rule => rule.monsterId), [30, 10, 40, 50]);
+      assert.equal(props.draft.monsterRules[0].minHp, 75);
+      assert.equal(props.draft.monsterRules[1].escape, 'sight');
+      assert.equal(props.draft.monsterRules[3].escape, 'sight');
+    }
+    for (const [index, escape] of [undefined, 'sight', 'attacked', 'afterTarget'].entries()) {
+      buttons[index + 4].click();
+      assert.ok(props.draft.monsterRules.every(rule => rule.escape === escape && rule.action === 'lure'));
+      assert.equal(props.draft.monsterRules[1].minSp, 20);
+      assert.deepEqual(props.draft.targets.whitelist, [99]);
+      assert.equal(props.draft.escape.danger, 'teleport');
+    }
+    const count = changes.length;
+    buttons[7].click();
+    assert.equal(changes.length, count);
+    props.draft = { ...props.draft, monsterRules: [] };
+    buttons[0].click();
+    assert.equal(changes.length, count);
+    assert.match(toolbar.querySelector('[role="status"]').textContent, /請先加入怪物/);
+  });
 } finally {
   dom.window.close();
 }

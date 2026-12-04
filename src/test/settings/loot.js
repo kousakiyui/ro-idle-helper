@@ -414,44 +414,56 @@
     const monSel = document.querySelector(monsterSelectSelector);
     const monHost = monSel?.parentElement;
     const monAnchor = openKore ?? monHost;
-    const monsterDraft = () => getCommittedProps(monHost?.querySelector(monsterSelectSelector), isMonsterDraft);
-    if (monHost) {
-      const addBtn = (txt, fn) => {
-        let b = [...monHost.querySelectorAll('[data-roi-mon-btn]')].find((button) => button.textContent === txt);
-        if (!b) {
-          b = document.createElement('button'); b.type = 'button'; b.className = 'xp-btn small';
-          b.dataset.roiMonBtn = ''; b.textContent = txt; monHost.append(b);
-        }
-        b.onclick = () => {
-          try { fn(); }
-          catch (error) {
-            if (!(error instanceof FiberTraversalTimeout)) throw error;
-            const status = monHost.querySelector('[data-roi-mon-status]') || element('span');
-            status.dataset.roiMonStatus = '';
-            status.textContent = error.message;
-            if (!status.isConnected) monHost.append(status);
+    if (monHost && !monHost.querySelector('[data-roi-mon-modes]')) {
+      const toolbar = element('div', '', 'display:grid;gap:4px;margin-top:4px');
+      toolbar.dataset.roiMonModes = '';
+      toolbar.dataset.roiSettingsTools = '';
+      const status = element('span');
+      status.setAttribute('role', 'status');
+      const applyMode = (field, value, label) => {
+        try {
+          const editor = getCommittedProps(monHost.querySelector(monsterSelectSelector), isMonsterDraft);
+          if (!editor) { status.textContent = '無法讀取怪物設定草稿'; return; }
+          const { targets, escape } = editor.draft;
+          const rules = readMonsterRules(editor.draft);
+          if (!rules.length) { status.textContent = '請先加入怪物'; return; }
+          if (rules.length > 200) { status.textContent = '超過 200 隻上限，草稿未變更'; return; }
+          if (rules.every(rule => (rule[field] ?? '') === value)) {
+            status.textContent = '全部已是「' + label + '」';
+            return;
           }
-        };
-      };
-      addBtn('不逃 ⇄ 看到就逃', () => {
-        const p = monsterDraft();
-        if (!p) { const status = monHost.querySelector('[data-roi-mon-status]'); if (status) status.textContent = '⚠️ 無法讀取怪物設定草稿'; return; }
-        const { targets, escape } = p.draft;
-        const rules = readMonsterRules(p.draft);
-        if (!rules.length) return;
-        const turnOff = rules.every((rule) => rule.escape === 'sight');
-        for (const rule of rules) {
-          if (turnOff) delete rule.escape;
-          else rule.escape = 'sight';
+          for (const rule of rules) {
+            if (value) rule[field] = value;
+            else delete rule[field];
+          }
+          editor.update({ monsterRules: rules, targets: { ...targets, blacklist: [] }, escape: { ...escape, dangerMonsters: [] } });
+          status.textContent = '已將 ' + rules.length + ' 隻怪物設為「' + label + '」，請按「套用設定」';
+        } catch (error) {
+          status.textContent = error.message;
         }
-        p.update({ monsterRules: rules, targets: { ...targets, blacklist: [] }, escape: { ...escape, dangerMonsters: [] } });
-      });
-      addBtn('⚡ 引怪 ⇄ 主動打', () => {
-        const p = monsterDraft();
-        if (!p?.draft.monsterRules?.length) { const status = monHost.querySelector('[data-roi-mon-status]'); if (status) status.textContent = '⚠️ 請先加入怪物'; return; }
-        const allLure = p.draft.monsterRules.every((r) => r.action === 'lure');
-        p.update({ monsterRules: p.draft.monsterRules.map((r) => ({ ...r, action: allLure ? 'attack' : 'lure' })) });
-      });
+      };
+      const addGroup = (field, title, modes) => {
+        const row = element('div', '', 'display:flex;gap:4px;flex-wrap:wrap;align-items:center');
+        row.setAttribute('role', 'group');
+        row.setAttribute('aria-label', title);
+        row.append(element('span', title));
+        for (const [value, label] of modes) {
+          const button = element('button', label);
+          button.type = 'button';
+          button.className = 'xp-btn small';
+          button.onclick = () => applyMode(field, value, label);
+          row.append(button);
+        }
+        toolbar.append(row);
+      };
+      addGroup('action', '批次動作', [
+        ['attack', '主動打'], ['priority', '優先打'], ['defend', '被打才還手'], ['lure', '引怪']
+      ]);
+      addGroup('escape', '批次逃生', [
+        ['', '不逃'], ['sight', '看到就逃'], ['attacked', '被打才逃'], ['afterTarget', '被打時先打完目標再逃']
+      ]);
+      toolbar.append(status);
+      monHost.append(toolbar);
     }
     if (monAnchor && !monsterSyncPanels.has(monAnchor)) {
       monsterSyncPanels.set(monAnchor, createMonsterSyncPanel(monAnchor, openKore));
