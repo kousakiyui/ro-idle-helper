@@ -10,7 +10,7 @@
       panel.dataset.actor=String(state.activeCharId);
       panel.innerHTML=
         '<summary></summary>' +
-        '<div class="roi-rf-body">' +
+        '<div class="roi-rf-body" tabindex="0" role="region" aria-label="精煉設定與操作">' +
           '<section class="roi-rf-section" data-general>' +
             '<div class="roi-rf-head">' +
               '<span class="roi-rf-title">裝備精煉</span>' +

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.5.15
+// @version      3.5.15.1
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及 Ctrl／⌘ 快選。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -4125,7 +4125,7 @@
       panel.dataset.actor=String(state.activeCharId);
       panel.innerHTML=
         '<summary></summary>' +
-        '<div class="roi-rf-body">' +
+        '<div class="roi-rf-body" tabindex="0" role="region" aria-label="精煉設定與操作">' +
           '<section class="roi-rf-section" data-general>' +
             '<div class="roi-rf-head">' +
               '<span class="roi-rf-title">裝備精煉</span>' +
@@ -5553,7 +5553,8 @@
       [data-roi-supply] > summary::before { content:'▸'; display:inline-block; font-size:11px; color:var(--roi-muted); transition:transform .15s ease; }
       [data-roi-supply][open] > summary { border-bottom:1px solid var(--roi-edge); }
       [data-roi-supply][open] > summary::before { transform:rotate(90deg); }
-      .roi-rf-body { display:flex; flex-direction:column; gap:8px; padding:9px 10px; }
+      .roi-rf-body { display:flex; flex-direction:column; gap:8px; padding:9px 10px; box-sizing:border-box; max-height:min(520px,55vh); max-height:min(520px,55dvh); overflow-y:auto; scrollbar-gutter:stable; touch-action:pan-y; }
+      .roi-rf-body > * { flex-shrink:0; }
       .roi-rf-section { background:var(--roi-panel); border:1px solid var(--roi-edge-soft); border-radius:var(--roi-radius-sm); padding:8px 10px; display:flex; flex-direction:column; gap:7px; }
       .roi-rf-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; padding-bottom:5px; border-bottom:1px solid var(--roi-edge-soft); }
       .roi-rf-title { display:inline-flex; align-items:center; gap:5px; font-weight:700; font-size:12px; color:var(--roi-title-text); }
@@ -5604,7 +5605,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.15 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.15.1 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">

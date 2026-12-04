@@ -49,6 +49,10 @@ w.eval(supplySource + '\n' + source + ';window.__setSupplySession=v=>{supplySess
 const tick = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
   const panel = w.document.querySelector('[data-roi-supply]');
+  const scrollRegion = panel.querySelector('[role="region"][aria-label="精煉設定與操作"]');
+  assert.equal(scrollRegion.tabIndex, 0);
+  assert.ok(scrollRegion.contains(panel.querySelector('[data-start]')));
+  assert.ok(scrollRegion.contains(panel.querySelector('[data-forge]')));
   assert.match(panel.querySelector('summary').textContent, /★ 背包精煉大師/);
   assert.ok(/facc15|250,\s*204,\s*21/i.test(panel.querySelector('summary span').style.color));
   // 4 個條件勾選框預設全部關閉
