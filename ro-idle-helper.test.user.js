@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.5.21
+// @version      3.5.22
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -389,6 +389,11 @@
     headTop: '頭上', headMid: '頭中', headLow: '頭下', 'headTop+headMid': '頭上＋頭中', 'headMid+headLow': '頭中＋頭下', 'headTop+headMid+headLow': '頭上＋中＋下',
     armor: '鎧甲', shield: '副手盾牌', garment: '披肩', shoes: '鞋子', accessory: '飾品',
     other: '其他'
+  };
+
+  const CAT_SUBS = {
+    weapon: ['1hSword', '2hSword', 'dagger', 'katar', 'bow', 'staff', '2hStaff', 'mace', '1hSpear', '2hSpear', '1hAxe', '2hAxe', 'knuckle', 'book', 'instrument', 'whip'],
+    armor: ['headTop', 'headMid', 'headLow', 'headTop+headMid', 'headMid+headLow', 'headTop+headMid+headLow', 'armor', 'shield', 'garment', 'shoes', 'accessory']
   };
 
   function classifyItem(id, name = '') {
@@ -4320,7 +4325,7 @@
     hideTooltip();
   }, { capture: true, passive: true });
 
-  const CAT_TABS = { all: '全部', favorites: '★ 收藏', card: '🃏 卡片', weapon: '🗡️ 武器', armor: '🛡️ 防具/飾品', consumable: '🧪 消耗品', material: '🪨 材料' };
+  const CAT_TABS = { all: '全部', card: '🃏 卡片', weapon: '🗡️ 武器', armor: '🛡️ 防具/飾品', consumable: '🧪 消耗品', material: '🪨 材料' };
 
   const descLinesCache = new Map();
   function formatItemDescLines(rawDesc, currentRefine = 0) {
@@ -4519,17 +4524,41 @@
   }
 
   mktPanel.innerHTML = `
-    <legend class="legend" id="roi-mkt-leg">🏪 掛牌比價 </legend>
+    <legend class="legend" id="roi-mkt-leg">🏪 商品分類與比價 </legend>
     <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;">
+      <input type="search" id="roi-mkt-q" class="xp-input" aria-label="篩選已載入的商品或插卡" placeholder="搜尋商品或插卡名稱">
+      <select id="roi-mkt-sort" class="xp-input" aria-label="商品排序"><option value="asc">價格低到高</option><option value="desc">價格高到低</option><option value="name">名稱</option></select>
       <label><input type="checkbox" id="roi-mkt-min" checked> 同規格最低</label>
       <label><input type="checkbox" id="roi-mkt-favorites"> 只看收藏</label>
     </div>
+    <div role="group" aria-label="商品分區" id="roi-mkt-tabs" style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;"></div>
+    <label id="roi-mkt-sub-wrap" hidden>細分類 <select id="roi-mkt-sub" class="xp-input"></select></label>
     <div id="roi-mkt-status" style="font-size:11px;color:var(--roi-info);margin-bottom:5px;">目前城鎮攤位快照｜指到裝備可看精煉加成與插卡詳情，點 🔍 可切回原生購買</div>
     <div id="roi-mkt-rows" style="max-height:60vh;overflow:auto;border:1px solid var(--roi-edge);border-radius:6px;background:var(--roi-surface);color:var(--roi-text);"></div>
   `;
 
   const mktRowsBox = mktPanel.querySelector('#roi-mkt-rows');
-  for (const checkbox of mktPanel.querySelectorAll('input')) checkbox.onchange = renderMkt;
+  const marketTabs = mktPanel.querySelector('#roi-mkt-tabs');
+  const marketSub = mktPanel.querySelector('#roi-mkt-sub');
+  const marketQuery = mktPanel.querySelector('#roi-mkt-q');
+  const marketSort = mktPanel.querySelector('#roi-mkt-sort');
+  const marketCollator = new Intl.Collator('zh-Hant');
+  let marketCategory = 'all';
+  for (const [id, label] of Object.entries(CAT_TABS)) {
+    const button = element('button', label);
+    button.type = 'button';
+    button.className = 'xp-btn small';
+    button.dataset.cid = id;
+    button.onclick = () => {
+      marketCategory = id;
+      marketSub.value = 'all';
+      renderMkt();
+    };
+    marketTabs.append(button);
+  }
+  marketQuery.oninput = renderMkt;
+  marketSort.onchange = marketSub.onchange = renderMkt;
+  for (const checkbox of mktPanel.querySelectorAll('input[type="checkbox"]')) checkbox.onchange = renderMkt;
 
   // 讀取官方已提交的搜尋結果。換關鍵字及載入更多都會產生新的結果物件。
   function nativeMarketResult(field) {
@@ -4637,8 +4666,28 @@
       pool = [...best.values()];
     }
     const onlyFavorites = mktPanel.querySelector('#roi-mkt-favorites').checked;
-    const shown = pool.filter(row => !onlyFavorites || mktFavs.has(row.id))
-      .sort((a, b) => Number(mktFavs.has(b.id)) - Number(mktFavs.has(a.id)) || a.price - b.price);
+    const query = marketQuery.value.trim().toLowerCase();
+    pool = pool.filter(row => (!onlyFavorites || mktFavs.has(row.id)) && (!query || row.lower.includes(query) ||
+      row.cards.some(id => ITEM_NAME_CACHE.get(id)?.toLowerCase().includes(query))));
+    const counts = new Map();
+    for (const row of pool) counts.set(row.cat, (counts.get(row.cat) || 0) + 1);
+    for (const button of marketTabs.children) {
+      const id = button.dataset.cid;
+      button.textContent = CAT_TABS[id] + ' (' + (id === 'all' ? pool.length : counts.get(id) || 0) + ')';
+      button.setAttribute('aria-pressed', String(id === marketCategory));
+      button.style.outline = id === marketCategory ? '2px solid var(--roi-info)' : '';
+    }
+    const subs = CAT_SUBS[marketCategory];
+    marketSub.parentElement.hidden = !subs;
+    if (marketSub.dataset.category !== marketCategory) {
+      marketSub.replaceChildren(new Option('全部', 'all'), ...(subs || []).map(id => new Option(SUB_LABELS[id], id)));
+      marketSub.dataset.category = marketCategory;
+    }
+    const order = marketSort.value;
+    const shown = pool.filter(row => (marketCategory === 'all' || row.cat === marketCategory) &&
+        (!subs || marketSub.value === 'all' || row.sub === marketSub.value))
+      .sort((a, b) => Number(mktFavs.has(b.id)) - Number(mktFavs.has(a.id)) ||
+        (order === 'name' ? marketCollator.compare(a.name, b.name) : order === 'desc' ? b.price - a.price : a.price - b.price));
     if (shown.length > 120) mktPanel.querySelector('#roi-mkt-status').append(' 比價顯示前 120 筆，可縮小搜尋範圍。');
     const rows = shown.slice(0, 120).map((r) => {
       const age = Math.floor((Date.now() - r.seen) / 60000);
@@ -4811,7 +4860,7 @@
 
   const mktSwitch = document.createElement('span'); mktSwitch.dataset.roiBrowseSwitch = ''; mktSwitch.style.cssText = 'display:inline-flex;gap:4px;margin-left:8px;';
   const bNat = document.createElement('button'); bNat.className = 'xp-btn small'; bNat.textContent = '原生攤位'; bNat.onclick = () => { mktView = false; syncMktMount(); };
-  const bCat = document.createElement('button'); bCat.className = 'xp-btn small'; bCat.textContent = '📊 掛牌比價'; bCat.onclick = () => { mktView = true; syncMktMount(); };
+  const bCat = document.createElement('button'); bCat.className = 'xp-btn small'; bCat.textContent = '📊 商品分類與比價'; bCat.onclick = () => { mktView = true; syncMktMount(); };
   mktSwitch.append(bNat, bCat);
 
   function findCityVendingFieldset() {
@@ -5195,7 +5244,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.21 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.22 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">

@@ -96,6 +96,11 @@
     other: '其他'
   };
 
+  const CAT_SUBS = {
+    weapon: ['1hSword', '2hSword', 'dagger', 'katar', 'bow', 'staff', '2hStaff', 'mace', '1hSpear', '2hSpear', '1hAxe', '2hAxe', 'knuckle', 'book', 'instrument', 'whip'],
+    armor: ['headTop', 'headMid', 'headLow', 'headTop+headMid', 'headMid+headLow', 'headTop+headMid+headLow', 'armor', 'shield', 'garment', 'shoes', 'accessory']
+  };
+
   function classifyItem(id, name = '') {
     const numId = Number(id);
     if (name) ITEM_NAME_CACHE.set(numId, name);

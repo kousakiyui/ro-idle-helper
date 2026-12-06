@@ -45,6 +45,39 @@ async function run() {
   assert.equal(requests.some(url => url.includes('/api/vending')), false);
   console.log('PASS 官方搜尋換頁、空結果、同規格最低價、鍛造差異及收藏優先，無助手查價請求');
 
+  d.querySelector('#roi-mkt-favorites').click();
+  const category = id => d.querySelector('#roi-mkt-tabs [data-cid="' + id + '"]').click();
+  const set = (id, value, event = 'change') => {
+    const el = d.getElementById(id);
+    el.value = value;
+    el.dispatchEvent(new w.Event(event, { bubbles: true }));
+  };
+  const card = { ...item, itemId: 4001, name: '波利卡片', cartUid: 3 };
+  const shield = { ...item, itemId: 2101, name: '圓盾', cartUid: 4 };
+  const dagger = { ...item, itemId: 1201, name: '短刀', cartUid: 5, cards: [4001], price: 300 };
+  component.memoizedState.memoizedState = offers(item, shield, dagger, card);
+  w.api.syncMktMount();
+  category('weapon');
+  set('roi-mkt-sub', 'dagger');
+  set('roi-mkt-q', '波利', 'input');
+  assert.equal(rows().length, 1);
+  assert.match(rows()[0].textContent, /短刀/);
+  d.querySelector('#roi-mkt-favorites').click();
+  assert.equal(rows().length, 0);
+  d.querySelector('#roi-mkt-favorites').click();
+  set('roi-mkt-q', '', 'input');
+  category('armor');
+  assert.equal(d.querySelector('#roi-mkt-sub').value, 'all');
+  set('roi-mkt-sub', 'shield');
+  assert.equal(rows().length, 1);
+  assert.match(rows()[0].textContent, /圓盾/);
+  category('all');
+  set('roi-mkt-sort', 'desc');
+  assert.match(rows()[0].textContent, /短劍/); // 收藏置頂
+  assert.match(rows()[1].textContent, /短刀/); // 剩餘掛牌按價高至低
+  assert.equal(requests.some(url => url.includes('/api/vending')), false);
+  console.log('PASS 分區與細分類、插卡搜尋、收藏交集、價格排序及切換分類重設');
+
   const native = d.createElement('button');
   native.className = 'xp-btn small'; native.textContent = '開箱…（一次開多個）'; d.body.append(native);
   const props = { itemId: 644, where: { sid: 11 }, have: 100 };
