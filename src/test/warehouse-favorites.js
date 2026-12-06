@@ -1,0 +1,93 @@
+
+  const favoriteFilterSelector = 'button[title="背包、倉庫都只看 ★ 收藏的道具"]';
+  let favoritePending = false;
+
+  function warehouseFavoriteView(filter) {
+    return getCommittedProps(filter, props => props.view?.guard && Array.isArray(props.view.stored))?.view;
+  }
+
+  function warehouseFavoriteRow(info) {
+    const modern = info.closest('[role="group"][aria-label="倉庫"]');
+    if (modern) {
+      const props = getCommittedProps(info, p => typeof p.onInfo === 'function' && p.r?.key != null);
+      return props && { sid: props.r.key, id: props.r.itemId, modern };
+    }
+    const props = getCommittedProps(info, p => p.it?.sid != null && typeof p.onToggle === 'function');
+    return props && { sid: props.it.sid, id: props.it.itemId };
+  }
+
+  async function toggleWarehouseFavorite(button, info, filter) {
+    if (favoritePending || button.disabled || !info.isConnected) return;
+    const row = warehouseFavoriteRow(info);
+    const view = warehouseFavoriteView(filter);
+    if (!row || !view || !view.stored.some(it => it.sid === row.sid && it.itemId === row.id)) return;
+    const previous = (view.guard.fav ?? []).includes(row.id);
+    if (String(previous) !== button.getAttribute('aria-pressed')) {
+      refreshWarehouseFavorites();
+      return;
+    }
+    const epoch = refineIdentityEpoch;
+    const stale = () => {
+      if (!info.isConnected || !button.isConnected || !filter.isConnected || epoch !== refineIdentityEpoch) return true;
+      const current = warehouseFavoriteRow(info);
+      return current?.sid !== row.sid || current.id !== row.id;
+    };
+    const control = () => {
+      const detail = row.modern
+        ? row.modern.parentElement.querySelector(':scope > [role="region"][aria-label="倉庫物品資訊"]')
+        : info.closest('li');
+      return [...(detail?.querySelectorAll('button[aria-pressed]') ?? [])].find(el =>
+        /^(☆ 收藏|★ 取消收藏)$/.test(clean(el.textContent)) &&
+        getCommittedProps(el, p => p.st?.sid === row.sid && p.st.itemId === row.id));
+    };
+    favoritePending = true;
+    button.disabled = true;
+    try {
+      if (info.getAttribute(row.modern ? 'aria-pressed' : 'aria-expanded') === 'false') info.click();
+      const native = await waitForUi(control, { shouldAbort: stale });
+      if (!native || stale() || control() !== native || native.disabled || native.getAttribute('aria-pressed') !== String(previous)) return;
+      native.click();
+      await waitForUi(() => control()?.getAttribute('aria-pressed') === String(!previous), { shouldAbort: stale });
+    } finally {
+      favoritePending = false;
+      if (button.isConnected) button.disabled = false;
+      refreshWarehouseFavorites();
+    }
+  }
+
+  function refreshWarehouseFavorites() {
+    for (const filter of document.querySelectorAll(favoriteFilterSelector)) {
+      const panel = filter.parentElement?.parentElement;
+      const view = warehouseFavoriteView(filter);
+      if (!view || !panel) continue;
+      const fav = new Set(view.guard.fav ?? []);
+      const modern = panel.querySelector('[role="group"][aria-label="倉庫"]');
+      const classic = [...panel.querySelectorAll('fieldset')].find(f =>
+        /^倉庫(?:\s*[（(]|$)/.test(clean(f.querySelector(':scope > legend')?.textContent)));
+      const list = modern || classic?.querySelector(':scope > ul');
+      if (!list) continue;
+      for (const info of list.querySelectorAll('button[aria-label$="的物品資訊"]')) {
+        const row = warehouseFavoriteRow(info);
+        if (!row?.id) continue;
+        let button = info.nextElementSibling;
+        if (!button?.hasAttribute('data-roi-quick-favorite')) {
+          button = document.createElement('button');
+          button.type = 'button';
+          button.dataset.roiQuickFavorite = '';
+          button.className = 'xp-btn small';
+          if (modern && info.classList.contains('absolute')) button.style.cssText = 'position:absolute;right:0;bottom:0;z-index:1;';
+          button.onclick = event => {
+            event.stopPropagation();
+            void toggleWarehouseFavorite(button, info, filter).catch(error => log('warehouse', '快速收藏已停止', error.message));
+          };
+          info.after(button);
+        }
+        const selected = fav.has(row.id);
+        const icon = selected ? '★' : '☆';
+        if (button.textContent !== icon) button.textContent = icon;
+        button.setAttribute('aria-pressed', String(selected));
+        button.title = (selected ? '取消收藏' : '加入收藏') + '：' + info.getAttribute('aria-label').replace(/\s*的物品資訊$/, '');
+        button.setAttribute('aria-label', button.title);
+      }
+    }
+  }

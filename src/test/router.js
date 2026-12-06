@@ -98,6 +98,7 @@
     ) readFiberForUi(mountSettingsTools);
     readFiberForUi(mountSupplyControls);
     readFiberForUi(syncPartyMoveBar);
+    if (document.querySelector(favoriteFilterSelector)) readFiberForUi(refreshWarehouseFavorites);
     if (legends.some((t) => /^倉庫/.test(t))) { readFiberForUi(refreshWarehouse); readFiberForUi(refreshWarehouseBoxOpener); }
     if (legends.some((t) => /的攤位/.test(t)) || mktPanel.isConnected || townResultsTable) readFiberForUi(syncMktMount);
     if (refreshAnnotations) readFiberForUi(annotateAllRefinedEquipment);

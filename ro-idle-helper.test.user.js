@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.5.20
+// @version      3.5.21
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -2253,6 +2253,99 @@
     }
     for (const button of document.querySelectorAll('[data-roi-wh-open-box]')) {
       if (!active.has(button)) button.remove();
+    }
+  }
+
+  const favoriteFilterSelector = 'button[title="背包、倉庫都只看 ★ 收藏的道具"]';
+  let favoritePending = false;
+
+  function warehouseFavoriteView(filter) {
+    return getCommittedProps(filter, props => props.view?.guard && Array.isArray(props.view.stored))?.view;
+  }
+
+  function warehouseFavoriteRow(info) {
+    const modern = info.closest('[role="group"][aria-label="倉庫"]');
+    if (modern) {
+      const props = getCommittedProps(info, p => typeof p.onInfo === 'function' && p.r?.key != null);
+      return props && { sid: props.r.key, id: props.r.itemId, modern };
+    }
+    const props = getCommittedProps(info, p => p.it?.sid != null && typeof p.onToggle === 'function');
+    return props && { sid: props.it.sid, id: props.it.itemId };
+  }
+
+  async function toggleWarehouseFavorite(button, info, filter) {
+    if (favoritePending || button.disabled || !info.isConnected) return;
+    const row = warehouseFavoriteRow(info);
+    const view = warehouseFavoriteView(filter);
+    if (!row || !view || !view.stored.some(it => it.sid === row.sid && it.itemId === row.id)) return;
+    const previous = (view.guard.fav ?? []).includes(row.id);
+    if (String(previous) !== button.getAttribute('aria-pressed')) {
+      refreshWarehouseFavorites();
+      return;
+    }
+    const epoch = refineIdentityEpoch;
+    const stale = () => {
+      if (!info.isConnected || !button.isConnected || !filter.isConnected || epoch !== refineIdentityEpoch) return true;
+      const current = warehouseFavoriteRow(info);
+      return current?.sid !== row.sid || current.id !== row.id;
+    };
+    const control = () => {
+      const detail = row.modern
+        ? row.modern.parentElement.querySelector(':scope > [role="region"][aria-label="倉庫物品資訊"]')
+        : info.closest('li');
+      return [...(detail?.querySelectorAll('button[aria-pressed]') ?? [])].find(el =>
+        /^(☆ 收藏|★ 取消收藏)$/.test(clean(el.textContent)) &&
+        getCommittedProps(el, p => p.st?.sid === row.sid && p.st.itemId === row.id));
+    };
+    favoritePending = true;
+    button.disabled = true;
+    try {
+      if (info.getAttribute(row.modern ? 'aria-pressed' : 'aria-expanded') === 'false') info.click();
+      const native = await waitForUi(control, { shouldAbort: stale });
+      if (!native || stale() || control() !== native || native.disabled || native.getAttribute('aria-pressed') !== String(previous)) return;
+      native.click();
+      await waitForUi(() => control()?.getAttribute('aria-pressed') === String(!previous), { shouldAbort: stale });
+    } finally {
+      favoritePending = false;
+      if (button.isConnected) button.disabled = false;
+      refreshWarehouseFavorites();
+    }
+  }
+
+  function refreshWarehouseFavorites() {
+    for (const filter of document.querySelectorAll(favoriteFilterSelector)) {
+      const panel = filter.parentElement?.parentElement;
+      const view = warehouseFavoriteView(filter);
+      if (!view || !panel) continue;
+      const fav = new Set(view.guard.fav ?? []);
+      const modern = panel.querySelector('[role="group"][aria-label="倉庫"]');
+      const classic = [...panel.querySelectorAll('fieldset')].find(f =>
+        /^倉庫(?:\s*[（(]|$)/.test(clean(f.querySelector(':scope > legend')?.textContent)));
+      const list = modern || classic?.querySelector(':scope > ul');
+      if (!list) continue;
+      for (const info of list.querySelectorAll('button[aria-label$="的物品資訊"]')) {
+        const row = warehouseFavoriteRow(info);
+        if (!row?.id) continue;
+        let button = info.nextElementSibling;
+        if (!button?.hasAttribute('data-roi-quick-favorite')) {
+          button = document.createElement('button');
+          button.type = 'button';
+          button.dataset.roiQuickFavorite = '';
+          button.className = 'xp-btn small';
+          if (modern && info.classList.contains('absolute')) button.style.cssText = 'position:absolute;right:0;bottom:0;z-index:1;';
+          button.onclick = event => {
+            event.stopPropagation();
+            void toggleWarehouseFavorite(button, info, filter).catch(error => log('warehouse', '快速收藏已停止', error.message));
+          };
+          info.after(button);
+        }
+        const selected = fav.has(row.id);
+        const icon = selected ? '★' : '☆';
+        if (button.textContent !== icon) button.textContent = icon;
+        button.setAttribute('aria-pressed', String(selected));
+        button.title = (selected ? '取消收藏' : '加入收藏') + '：' + info.getAttribute('aria-label').replace(/\s*的物品資訊$/, '');
+        button.setAttribute('aria-label', button.title);
+      }
     }
   }
 
@@ -5102,7 +5195,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.20 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.21 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -6251,6 +6344,7 @@
     ) readFiberForUi(mountSettingsTools);
     readFiberForUi(mountSupplyControls);
     readFiberForUi(syncPartyMoveBar);
+    if (document.querySelector(favoriteFilterSelector)) readFiberForUi(refreshWarehouseFavorites);
     if (legends.some((t) => /^倉庫/.test(t))) { readFiberForUi(refreshWarehouse); readFiberForUi(refreshWarehouseBoxOpener); }
     if (legends.some((t) => /的攤位/.test(t)) || mktPanel.isConnected || townResultsTable) readFiberForUi(syncMktMount);
     if (refreshAnnotations) readFiberForUi(annotateAllRefinedEquipment);
