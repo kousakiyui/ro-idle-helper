@@ -1,6 +1,6 @@
 
-  let mktView = false, mktAuto15s = false, mktAutoTimer = null;
-  let mktListings = [], mktCrossMap = new Map(), mktPrevPrices = new Map(), mktKeyMap = new Map(), mktFilter = 'all', mktSub = 'all';
+  let mktView = false;
+  let mktListings = [], mktCrossMap = new Map(), mktPrevPrices = new Map(), mktKeyMap = new Map();
   let mktFavs = new Set(readValidatedSetting('roi-favorites-v1', validateFavorites, []));
   const mktPanel = document.createElement('fieldset');
   mktPanel.className = 'xp-group'; mktPanel.dataset.roiMarketBrowser = ''; mktPanel.style.cssText = 'grid-column:1/-1;min-width:0;'; mktPanel.hidden = true;
@@ -272,192 +272,46 @@
   }
 
   mktPanel.innerHTML = `
-    <legend class="legend" id="roi-mkt-leg">🏪 攤位分類檢視 </legend>
+    <legend class="legend" id="roi-mkt-leg">🏪 掛牌比價 </legend>
     <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;">
-      <button type="button" id="roi-mkt-auto" class="roi-btn roi-btn-ok">▶️ 啟動 15s 自動整理</button>
-      <input type="text" id="roi-mkt-q" class="xp-input" placeholder="篩選商品/插卡 (或跨城補查字)..." style="min-width:175px;">
-      <select id="roi-mkt-sort" class="xp-input"><option value="asc">價低➔高</option><option value="desc">價高➔低</option><option value="name">名稱</option></select>
       <label><input type="checkbox" id="roi-mkt-min" checked> 同規格最低</label>
-      <button type="button" id="roi-mkt-cross" class="roi-btn roi-btn-primary">🛰️ 立即跨城補查</button>
-    </div>
-    <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:6px;">
-      <div id="roi-mkt-tabs" style="display:flex;flex-wrap:wrap;gap:4px;"></div>
-      <label id="roi-mkt-sub-wrap" style="display:none;color:var(--roi-warning);font-weight:bold;">細分類：<select id="roi-mkt-sub" class="xp-input"></select></label>
+      <label><input type="checkbox" id="roi-mkt-favorites"> 只看收藏</label>
     </div>
     <div id="roi-mkt-status" style="font-size:11px;color:var(--roi-info);margin-bottom:5px;">目前城鎮攤位快照｜指到裝備可看精煉加成與插卡詳情，點 🔍 可切回原生購買</div>
     <div id="roi-mkt-rows" style="max-height:60vh;overflow:auto;border:1px solid var(--roi-edge);border-radius:6px;background:var(--roi-surface);color:var(--roi-text);"></div>
   `;
 
-  const mktTabsBox = mktPanel.querySelector('#roi-mkt-tabs'), mktSubWrap = mktPanel.querySelector('#roi-mkt-sub-wrap'), mktSubSel = mktPanel.querySelector('#roi-mkt-sub'), mktRowsBox = mktPanel.querySelector('#roi-mkt-rows'), mktAutoBtn = mktPanel.querySelector('#roi-mkt-auto');
-  for (const [cid, cname] of Object.entries(CAT_TABS)) {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'xp-btn small'; b.dataset.cid = cid; b.textContent = cname;
-    b.onclick = () => { mktFilter = cid; mktSub = 'all'; renderMkt(); };
-    mktTabsBox.appendChild(b);
-  }
-  mktSubSel.onchange = () => { mktSub = mktSubSel.value; renderMkt(); };
-  mktPanel.querySelector('#roi-mkt-q').oninput = () => renderMkt();
-  mktPanel.querySelector('#roi-mkt-sort').onchange = () => renderMkt();
-  mktPanel.querySelector('#roi-mkt-min').onchange = () => renderMkt();
+  const mktRowsBox = mktPanel.querySelector('#roi-mkt-rows');
+  for (const checkbox of mktPanel.querySelectorAll('input')) checkbox.onchange = renderMkt;
 
-  const DEFAULT_429_COOLDOWN_MS = 30000;
-  let crossRequest = 0;
-  let crossBusy = false;
-  let crossAbortCtrl = null;
-  let crossCooldownUntil = 0;
-  let mktAutoGeneration = 0;
-
-  function parseRetryAfterMs(headerVal, now = Date.now()) {
-    if (!headerVal) return DEFAULT_429_COOLDOWN_MS;
-    const raw = String(headerVal).trim();
-    if (!raw) return DEFAULT_429_COOLDOWN_MS;
-    if (/^\d+(?:\.\d+)?$/.test(raw)) {
-      const sec = Number(raw);
-      if (Number.isFinite(sec) && sec > 0) return Math.min(3600000, Math.max(1000, Math.round(sec * 1000)));
-    }
-    const parsedDate = Date.parse(raw);
-    if (Number.isFinite(parsedDate) && parsedDate > now) {
-      return Math.min(3600000, Math.max(1000, parsedDate - now));
-    }
-    return DEFAULT_429_COOLDOWN_MS;
-  }
-
-  function isCrossRequestCurrent(request, controller) {
-    return request === crossRequest && crossAbortCtrl === controller && !controller.signal.aborted && mktPanel.isConnected && !mktPanel.hidden;
-  }
-
-  async function doCrossSearch(kw, automatic = false) {
-    const st = mktPanel.querySelector('#roi-mkt-status');
-    if (!kw || (automatic && crossBusy)) return false;
-    const nowBefore = Date.now();
-    if (nowBefore < crossCooldownUntil) {
-      const remSec = Math.max(1, Math.ceil((crossCooldownUntil - nowBefore) / 1000));
-      if (!automatic && st) st.textContent = `⏳ 跨城查價冷卻中（剩餘約 ${remSec} 秒），請稍後再試`;
-      return false;
-    }
-    crossAbortCtrl?.abort();
-    const controller = new AbortController();
-    crossAbortCtrl = controller;
-    const request = ++crossRequest;
-    crossBusy = true;
-    if (st) st.textContent = `🛰️ 正在跨城補查「${kw}」...`;
-    try {
-      const r = await fetch('/api/vending?q=' + encodeURIComponent(kw), { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
-      if (!isCrossRequestCurrent(request, controller)) return false;
-      if (r.status === 429) {
-        const retryMs = parseRetryAfterMs(r.headers?.get?.('Retry-After'));
-        crossCooldownUntil = Date.now() + retryMs;
-        const sec = Math.max(1, Math.round(retryMs / 1000));
-        stopMktAuto(`HTTP 429：冷卻 ${sec} 秒，自動整理已停止`);
-        if (st) st.textContent = `🔴 HTTP 429：冷卻 ${sec} 秒，自動整理已停止`;
-        return false;
-      }
-      if (!r.ok) throw Error(`HTTP ${r.status}`);
-      const d = await r.json();
-      if (!isCrossRequestCurrent(request, controller)) return false;
-      const now = Date.now();
-      for (const item of parseShopData(d.shops || [], '', null, now, 'cross')) mktCrossMap.set(item.key, item);
-      rebuildPriceEvidence();
-      refreshWarehouse();
-      if (st) st.textContent = `🟢 [${new Date().toLocaleTimeString()}] 跨城補查「${kw}」完成！累計跨城快照 ${mktCrossMap.size} 筆`;
-      renderMkt();
-      return true;
-    } catch (e) {
-      if (e?.name !== 'AbortError' && isCrossRequestCurrent(request, controller) && st) {
-        st.textContent = '⚠️ 補查失敗：' + e.message;
-      }
-      return false;
-    } finally {
-      if (crossAbortCtrl === controller) {
-        crossAbortCtrl = null;
-        crossBusy = false;
+  // 讀取官方已提交的搜尋結果。換關鍵字及載入更多都會產生新的結果物件。
+  function nativeMarketResult(field) {
+    if (!field) return null;
+    let fiber = getReactFiber(field);
+    let root = fiber;
+    while (root?.return) root = root.return;
+    if (!root?.stateNode?.current) return null;
+    if (root.stateNode.current !== root) fiber = fiber.alternate;
+    if (fiber?.stateNode !== field) return null;
+    for (; fiber; fiber = fiber.return) {
+      if (!fiber.memoizedProps?.snap || typeof fiber.memoizedProps.onBuy !== 'function') continue;
+      for (let hook = fiber.memoizedState; hook; hook = hook.next) {
+        const result = hook.memoizedState;
+        if (Array.isArray(result?.shops) && typeof result.params?.q === 'string') return result;
       }
     }
+    return null;
   }
 
-  mktPanel.querySelector('#roi-mkt-cross').onclick = () => {
-    const kw = mktPanel.querySelector('#roi-mkt-q').value.trim() || (mktFilter === 'card' ? '卡片' : mktSub !== 'all' ? SUB_LABELS[mktSub] : '');
-    if (!kw) return alert('請在搜尋框輸入關鍵字（或先選擇卡片總類或武器／防具細分類）再點跨城補查！');
-    void doCrossSearch(kw);
-  };
-
-  async function mktAutoTick() {
-    const generation = mktAutoGeneration;
-    const isCurrent = () => generation === mktAutoGeneration && mktAuto15s && mktView
-      && !document.hidden && mktPanel.isConnected && !mktPanel.hidden;
-    if (!isCurrent() || Date.now() < crossCooldownUntil) return;
-    const runTask = async () => {
-      if (!isCurrent() || Date.now() < crossCooldownUntil) return;
-      const cf = findCityVendingFieldset();
-      if (!cf) {
-        stopMktAuto('已離開攤位頁');
-        return;
-      }
-      const refBtn = [...cf.querySelectorAll('button')].find((b) => clean(b.textContent) === '重新整理' && !b.disabled);
-      const st = mktPanel.querySelector('#roi-mkt-status');
-      if (refBtn) {
-        refBtn.click();
-        if (st) st.textContent = `🟢 [${new Date().toLocaleTimeString()}] 已觸發 15 秒原生重新整理...`;
-        await sleep(TIMING.marketSnapshotWait);
-        if (!isCurrent() || findCityVendingFieldset() !== cf) return;
-        const p = readFiberForUi(() => getCommittedProps(cf, (x) => Array.isArray(x.shops) && x.snap?.mapId));
-        if (p === undefined) return;
-        if (updateLocalListings(p)) renderMkt();
-      }
-      const kw = mktPanel.querySelector('#roi-mkt-q').value.trim() || (mktFilter === 'card' ? '卡片' : mktSub !== 'all' ? SUB_LABELS[mktSub] : '');
-      if (kw && mktAuto15s && Date.now() >= crossCooldownUntil) {
-        await sleep(TIMING.marketCrossSearchGap);
-        if (isCurrent() && findCityVendingFieldset() === cf && Date.now() >= crossCooldownUntil) {
-          await doCrossSearch(kw, true);
-        }
-      }
-    };
-    if (navigator.locks?.request) {
-      await navigator.locks.request('roi-lean-market-lock', { ifAvailable: true }, async (lock) => {
-        if (!isCurrent()) return;
-        if (!lock) {
-          const st = mktPanel.querySelector('#roi-mkt-status');
-          if (st) st.textContent = '⏸️ 另一分頁正在整理攤位，本分頁自動禮讓防 429';
-          return;
-        }
-        await runTask();
-      });
-    } else {
-      await runTask();
-    }
+  let lastNativeResult = null;
+  function syncNativeOffers(result) {
+    if (result === lastNativeResult) return false;
+    lastNativeResult = result;
+    const rows = parseShopData(result?.shops || [], '', null, Date.now(), 'cross');
+    mktCrossMap = new Map(rows.map(row => [row.key, row]));
+    rebuildPriceEvidence();
+    return true;
   }
-
-  function startMktAuto() {
-    if (Date.now() < crossCooldownUntil) {
-      const remSec = Math.max(1, Math.ceil((crossCooldownUntil - Date.now()) / 1000));
-      const st = mktPanel.querySelector('#roi-mkt-status');
-      if (st) st.textContent = `⏳ 跨城查價冷卻中（剩餘約 ${remSec} 秒），請稍後再啟動`;
-      return;
-    }
-    ++mktAutoGeneration;
-    mktAuto15s = true;
-    mktAutoBtn.textContent = '⏹ 停止 15s 自動整理';
-    mktAutoBtn.className = 'roi-btn roi-btn-danger';
-    clearInterval(mktAutoTimer);
-    void mktAutoTick();
-    mktAutoTimer = setInterval(() => { void mktAutoTick(); }, TIMING.marketRefresh);
-  }
-
-  function stopMktAuto(reason = '') {
-    ++mktAutoGeneration;
-    mktAuto15s = false;
-    clearInterval(mktAutoTimer);
-    mktAutoTimer = null;
-    if (crossAbortCtrl) {
-      try { crossAbortCtrl.abort(); } catch { log("market", "無法取消補查"); }
-      crossAbortCtrl = null;
-    }
-    crossBusy = false;
-    ++crossRequest;
-    mktAutoBtn.textContent = '▶️ 啟動 15s 自動整理';
-    mktAutoBtn.className = 'roi-btn roi-btn-ok';
-    if (reason && mktPanel.querySelector('#roi-mkt-status')) mktPanel.querySelector('#roi-mkt-status').textContent = `🔴 ${reason}`;
-  }
-  mktAutoBtn.onclick = () => (mktAuto15s ? stopMktAuto('已手動停止 15s 自動整理') : startMktAuto());
 
   function parseShopData(shops, defaultCity, selfId, seenTime = Date.now(), srcType = 'local') {
     const out = [];
@@ -487,7 +341,7 @@
 
         const cNames = cards.map((c) => ITEM_NAME_CACHE.get(c) || `卡片#${c}`);
         const full = `${i.refine ? '+' + i.refine + ' ' : ''}${base}${slots ? ` [${slots}]` : ''}${cNames.length ? ` (${cNames.join('、')})` : ''}`;
-        const spec = `${i.refine || 0}|${slots}|${cards.join(',')}`;
+        const spec = JSON.stringify([i.refine || 0, slots, cards, stable(i.forged ?? null), i.element ?? null, i.starCrumbs ?? 0, stable(i.options ?? null), !!i.unidentified, !!i.broken]);
         const key = `${s.vendorId}|${i.cartUid}|${i.itemId}|${spec}`;
         const oldPrice = mktPrevPrices.get(key);
         const changeTag = oldPrice === undefined ? '' : oldPrice !== i.price ? ` (原 ${oldPrice.toLocaleString()})` : '';
@@ -506,10 +360,15 @@
     return out;
   }
 
-  let marketExpiryTimer = null;
   let localSnapshot = null;
   function updateLocalListings(p) {
-    if (!p) return false;
+    if (!p) {
+      if (!localSnapshot) return false;
+      localSnapshot = null;
+      mktListings = [];
+      rebuildPriceEvidence();
+      return true;
+    }
     const city = p.snap.mapId;
     if (localSnapshot?.shops === p.shops && localSnapshot.city === city && localSnapshot.selfId === p.selfId) return false;
     mktListings = parseShopData(p.shops, city, p.selfId, Date.now(), 'local');
@@ -520,45 +379,23 @@
 
   function renderMkt() {
     if (mktPanel.hidden) return;
-    const allMap = new Map();
-    clearTimeout(marketExpiryTimer);
-    let expires = Infinity;
-    mktListings.forEach((x) => allMap.set(x.key, x));
-    mktCrossMap.forEach((x, k) => { if (Date.now() - x.seen >= 1800000) mktCrossMap.delete(k);
-      else {
-        expires = Math.min(expires, x.seen + 1800000);
-        if (!allMap.has(k) || allMap.get(k).seen < x.seen) allMap.set(k, x);
-      }
-    });
-    if (Number.isFinite(expires)) marketExpiryTimer = setTimeout(renderMkt, Math.max(1, expires - Date.now()));
-    mktKeyMap = allMap;
-    let pool = [...allMap.values()];
+    mktKeyMap = lastNativeResult ? mktCrossMap : new Map(mktListings.map(row => [row.key, row]));
+    let pool = [...mktKeyMap.values()];
+    mktPanel.querySelector('#roi-mkt-status').textContent = lastNativeResult
+      ? '官方跨城搜尋已載入 ' + pool.length + ' 筆掛牌' + (lastNativeResult.truncated ? '。可在原生搜尋載入更多。' : '')
+      : '目前城鎮掛牌。可在原生跨城搜尋輸入條件後比較。';
     if (mktPanel.querySelector('#roi-mkt-min').checked) {
       const best = new Map();
       pool.forEach((r) => { if (!best.has(r.specKey) || r.price < best.get(r.specKey).price) best.set(r.specKey, r); });
       pool = [...best.values()];
     }
-    const counts = { all: pool.length, favorites: pool.filter((r) => mktFavs.has(r.id)).length }, subCounts = {};
-    pool.forEach((r) => { counts[r.cat] = (counts[r.cat] || 0) + 1; if (r.cat === mktFilter) subCounts[r.sub] = (subCounts[r.sub] || 0) + 1; });
-    [...mktTabsBox.children].forEach((b) => {
-      const cid = b.dataset.cid; b.textContent = `${CAT_TABS[cid]} (${counts[cid] || 0})`;
-      b.style.outline = mktFilter === cid ? '2px solid var(--roi-info)' : '';
-    });
-    const opts = CAT_SUBS[mktFilter];
-    const isDetail = Boolean(opts);
-    mktSubWrap.style.display = isDetail ? 'inline-flex' : 'none';
-    if (isDetail) {
-      if (mktSub !== 'all' && !opts.includes(mktSub)) mktSub = 'all';
-      mktSubSel.innerHTML = [`<option value="all">全部 (${counts[mktFilter] || 0})</option>`, ...opts.map((k) => `<option value="${k}">${SUB_LABELS[k]} (${subCounts[k] || 0})</option>`)].join('');
-      mktSubSel.value = mktSub;
-    }
-    const q = mktPanel.querySelector('#roi-mkt-q').value.trim().toLowerCase(), sm = mktPanel.querySelector('#roi-mkt-sort').value;
-    const shown = pool.filter((r) => (mktFilter === 'all' || (mktFilter === 'favorites' ? mktFavs.has(r.id) : r.cat === mktFilter)) && (!isDetail || mktSub === 'all' || r.sub === mktSub) && (!q || r.lower.includes(q)))
-      .sort((a, b) => Number(mktFavs.has(b.id)) - Number(mktFavs.has(a.id)) || (sm === 'asc' ? a.price - b.price : sm === 'desc' ? b.price - a.price : zhCollator.compare(a.name, b.name)));
-
+    const onlyFavorites = mktPanel.querySelector('#roi-mkt-favorites').checked;
+    const shown = pool.filter(row => !onlyFavorites || mktFavs.has(row.id))
+      .sort((a, b) => Number(mktFavs.has(b.id)) - Number(mktFavs.has(a.id)) || a.price - b.price);
+    if (shown.length > 120) mktPanel.querySelector('#roi-mkt-status').append(' 比價顯示前 120 筆，可縮小搜尋範圍。');
     const rows = shown.slice(0, 120).map((r) => {
       const age = Math.floor((Date.now() - r.seen) / 60000);
-      const src = r.source === 'cross' ? `·補查${age < 1 ? '剛剛' : age + '分前'}` : '';
+      const src = r.source === 'cross' ? `·搜尋${age < 1 ? '剛剛' : age + '分前'}` : '';
       const row = element('div', null, 'display:grid;grid-template-columns:minmax(240px,1fr) 165px 55px 140px;gap:6px;padding:6px 10px;border-bottom:1px solid var(--roi-edge)55;align-items:center;font-size:12px');
       row.className = 'roi-mkt-row';
       row.dataset.rkey = r.key;
@@ -589,7 +426,7 @@
   let marketLookupCache = null;
   let marketLookupRef = null;
   function getMarketLookup() {
-    if (marketLookupCache && marketLookupRef?.listings === mktListings && marketLookupRef?.crossSize === mktCrossMap.size) {
+    if (marketLookupCache && marketLookupRef?.listings === mktListings && marketLookupRef?.cross === mktCrossMap) {
       return marketLookupCache;
     }
     const map = new Map();
@@ -602,7 +439,7 @@
     for (const item of mktListings) pushItem(item);
     for (const item of mktCrossMap.values()) pushItem(item);
     marketLookupCache = map;
-    marketLookupRef = { listings: mktListings, crossSize: mktCrossMap.size };
+    marketLookupRef = { listings: mktListings, cross: mktCrossMap };
     return map;
   }
 
@@ -726,8 +563,8 @@
   });
 
   const mktSwitch = document.createElement('span'); mktSwitch.dataset.roiBrowseSwitch = ''; mktSwitch.style.cssText = 'display:inline-flex;gap:4px;margin-left:8px;';
-  const bNat = document.createElement('button'); bNat.className = 'xp-btn small'; bNat.textContent = '原生攤位'; bNat.onclick = () => { mktView = false; stopMktAuto(); syncMktMount(); };
-  const bCat = document.createElement('button'); bCat.className = 'xp-btn small'; bCat.textContent = '📊 商品分類'; bCat.onclick = () => { mktView = true; syncMktMount(); };
+  const bNat = document.createElement('button'); bNat.className = 'xp-btn small'; bNat.textContent = '原生攤位'; bNat.onclick = () => { mktView = false; syncMktMount(); };
+  const bCat = document.createElement('button'); bCat.className = 'xp-btn small'; bCat.textContent = '📊 掛牌比價'; bCat.onclick = () => { mktView = true; syncMktMount(); };
   mktSwitch.append(bNat, bCat);
 
   function findCityVendingFieldset() {
@@ -781,22 +618,24 @@
     }
 
     const cf = findCityVendingFieldset();
-    if (!cf) {
+    const host = cf || searchField;
+    if (!host) {
+      mktPanel.hidden = true;
       mktPanel.remove();
-      if (mktAuto15s || crossAbortCtrl) stopMktAuto('已離開攤位頁');
       document.querySelectorAll('[data-roi-browse-hidden]').forEach((el) => el.removeAttribute('data-roi-browse-hidden'));
       return;
     }
     for (const previous of document.querySelectorAll('[data-roi-browse-hidden]')) if (previous !== cf) previous.removeAttribute('data-roi-browse-hidden');
-    if (mktPanel.previousElementSibling !== cf) cf.after(mktPanel);
+    if (mktPanel.previousElementSibling !== host) host.after(mktPanel);
     const opening = mktView && mktPanel.hidden;
     mktPanel.hidden = !mktView;
-    if (mktView) cf.setAttribute('data-roi-browse-hidden', '');
-    else cf.removeAttribute('data-roi-browse-hidden');
-    const leg = mktView ? mktPanel.querySelector('#roi-mkt-leg') : [...cf.children].find((e) => e.tagName === 'LEGEND');
+    if (mktView && cf) cf.setAttribute('data-roi-browse-hidden', '');
+    else cf?.removeAttribute('data-roi-browse-hidden');
+    const leg = mktView ? mktPanel.querySelector('#roi-mkt-leg') : [...host.children].find((e) => e.tagName === 'LEGEND');
     if (leg && mktSwitch.parentElement !== leg) leg.appendChild(mktSwitch);
-    const p = readFiberForUi(() => getCommittedProps(cf, (x) => Array.isArray(x.shops) && x.snap?.mapId));
-    if (p === undefined) { if (opening) renderMkt(); return; }
+    const changed = syncNativeOffers(nativeMarketResult(searchField));
+    const p = cf && readFiberForUi(() => getCommittedProps(cf, (x) => Array.isArray(x.shops) && x.snap?.mapId));
+    if (p === undefined) { if (opening || changed) renderMkt(); return; }
     syncMarketBalance(p?.snap, p?.characterId);
-    if ((updateLocalListings(p) || opening) && mktView) renderMkt();
+    if ((updateLocalListings(p) || opening || changed) && mktView) renderMkt();
   }

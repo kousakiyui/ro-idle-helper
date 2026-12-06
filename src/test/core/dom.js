@@ -11,8 +11,6 @@
     activeLogFlush: 120, idleLogFlush: 250, alertRenderGap: 250,
     // MVP background and render cadence.
     mvpCaptureGap: 1000, mvpBackground: 15000, mvpRender: 30000,
-    // Market refresh and query spacing.
-    marketRefresh: 15000, marketSnapshotWait: 800, marketCrossSearchGap: 2200
   });
 
   function debugEnabled() {
@@ -40,7 +38,6 @@
   };
   const visible = (el) => Boolean(el && el.isConnected && !el.closest('[hidden],[inert],[aria-hidden="true"]') && el.getClientRects().length > 0);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const zhCollator = new Intl.Collator('zh-Hant');
 
   const DAY_COLORS = ['#006d65', '#7900b8', '#243cc9', '#a74700', '#b40092', '#172dcc', '#006d20', '#bc2222', '#785800', '#b00057'];
   const NIGHT_COLORS = ['#00e5d0', '#d48aff', '#90a8ff', '#ffae3d', '#ff63df', '#87bcff', '#5fea83', '#ff7070', '#ffe05a', '#ff78b6'];

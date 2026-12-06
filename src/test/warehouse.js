@@ -538,10 +538,10 @@
     return items;
   }
 
-  function planBoxWithdrawBatch(storage, snapshot, itemId, wantedQty, pack, autoDeposit) {
+  function planBoxWithdrawBatch(storage, snapshot, itemId, wantedQty, pack, autoDeposit, storageSid) {
     if (!Array.isArray(storage?.items) || !isPlainRecord(storage.fees)) throw Error('無法確認倉庫庫存');
     const stacks = storage.items
-      .filter((it) => it && it.itemId === itemId && Number.isSafeInteger(it.sid) && it.sid > 0 && Number.isSafeInteger(it.qty) && it.qty > 0)
+      .filter((it) => it && (storageSid == null || it.sid === storageSid) && it.itemId === itemId && Number.isSafeInteger(it.sid) && it.sid > 0 && Number.isSafeInteger(it.qty) && it.qty > 0)
       .sort((a, b) => Number(Boolean(a.locked)) - Number(Boolean(b.locked)) || Number(Boolean(a.bound)) - Number(Boolean(b.bound)) || a.sid - b.sid);
     if (!stacks.length) return { items: [], totalQty: 0, fee: 0 };
 
@@ -570,7 +570,7 @@
       (st.expiresWallMs ?? 0) === (it.expiresWallMs ?? 0));
 
     // 若啟用自動存倉，每批最多領 20 個且預留至少 2 格（除非只剩 1 格且箱子可合併堆疊）。
-    const batchCap = autoDeposit ? Math.min(wantedQty, 20) : wantedQty;
+    const batchCap = Math.min(wantedQty, autoDeposit ? 20 : 100);
     let remaining = batchCap;
     let slotsLeft = freeSlots;
     const picked = [];
@@ -610,7 +610,7 @@
 
   async function runWarehouseBoxOpener(options) {
     const {
-      characterId, itemId, targetCount, autoDeposit = true, pack = null,
+      characterId, itemId, storageSid, targetCount, autoDeposit = true, pack = null,
       isStopped = () => false, onProgress = () => {},
       apiJson = partyApiJson, sendCommand = partyCommand, wait = sleep,
       getEpoch = () => refineIdentityEpoch, getActiveCharId = () => state.activeCharId,
@@ -699,7 +699,7 @@
       while (opened < targetCount && !isStopped()) {
         assertActor();
         const remaining = targetCount - opened;
-        const plan = planBoxWithdrawBatch(storage, snap, itemId, remaining, pack, autoDeposit);
+        const plan = planBoxWithdrawBatch(storage, snap, itemId, remaining, pack, autoDeposit, storageSid);
         if (!plan.totalQty) {
           stopNote = '倉庫箱子已全部領完';
           break;
@@ -777,7 +777,7 @@
     return { opened, deposited, stopped: isStopped(), stopNote, lootTotals };
   }
 
-  function openWarehouseBoxDialog(field, itemId, fallbackName, fallbackStock) {
+  function openWarehouseBoxDialog(field, itemId, fallbackName, fallbackStock, storageSid) {
     if (whBoxOpenBusy || supplySession) return;
     document.querySelector('[data-roi-wh-box-dialog]')?.remove();
 
@@ -785,6 +785,8 @@
     dlg.dataset.roiWhBoxDialog = '';
     dlg.style.cssText = 'width:min(540px,calc(100vw - 24px));max-height:84vh;padding:16px 18px;background:var(--roi-surface);color:var(--roi-text);border:1.5px solid #f59e0b;border-radius:12px;box-shadow:0 16px 48px var(--roi-shadow);font-size:13px;backdrop-filter:blur(10px);';
     const boxName = fallbackName || WAREHOUSE_OPEN_BOXES.get(itemId) || `箱子 #${itemId}`;
+    const dialogEpoch = refineIdentityEpoch;
+    const dialogActor = resolveWarehouseActor(field);
     const stock = Number.isSafeInteger(fallbackStock) && fallbackStock > 0 ? fallbackStock : 1;
 
     dlg.dataset.roiDialog = '';
@@ -792,11 +794,7 @@
       <div data-box-title style="font-weight:700;font-size:15px;color:var(--roi-title-text);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:10px;"></div>
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;">
         <span>倉庫現有 <b data-box-stock style="font-variant-numeric:tabular-nums;">${stock.toLocaleString('zh-TW')}</b> 個｜開啟數量：</span>
-        <input type="number" data-box-qty class="xp-input" min="1" max="${stock}" value="${Math.min(stock, 10)}" style="width:72px;">
-        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="1">1</button>
-        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="5">5</button>
-        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="10">10</button>
-        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="50">50</button>
+        <input type="number" data-box-qty class="xp-input" min="101" max="${stock}" value="101" style="width:72px;">
         <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="all">全部</button>
       </div>
       <label style="display:flex;align-items:center;gap:6px;margin-bottom:10px;cursor:pointer;">
@@ -863,6 +861,7 @@
       qtyInput.disabled = running;
       autoDepBox.disabled = running;
       for (const btn of dlg.querySelectorAll('[data-box-preset]')) btn.disabled = running;
+      startBtn.disabled = currentStock <= 100;
       startBtn.style.display = running ? 'none' : 'inline-block';
       stopBtn.style.display = running ? 'inline-block' : 'none';
       closeBtn.disabled = running;
@@ -883,13 +882,13 @@
 
     startBtn.onclick = async () => {
       if (whBoxOpenBusy || supplySession) return;
-      const targetCount = Math.floor(Number(qtyInput.value));
-      if (!Number.isSafeInteger(targetCount) || targetCount < 1) {
-        statusEl.textContent = '⚠️ 請輸入有效的開箱數量';
+      const targetCount = Number(qtyInput.value);
+      if (!Number.isSafeInteger(targetCount) || targetCount <= 100 || targetCount > currentStock) {
+        statusEl.textContent = '請輸入 101 至目前庫存的數量。單批最多 100 個可使用遊戲的「開箱」。';
         return;
       }
       const characterId = resolveWarehouseActor(field);
-      if (!characterId) {
+      if (!characterId || characterId !== dialogActor || refineIdentityEpoch !== dialogEpoch || !field.isConnected) {
         statusEl.textContent = '⚠️ 無法確認目前角色 ID，請稍候再試';
         return;
       }
@@ -908,7 +907,9 @@
       }
 
       try {
+        if (refineIdentityEpoch !== dialogEpoch || resolveWarehouseActor(field) !== characterId) throw Error('角色已變更，請重新開啟連續開箱');
         const result = await runWarehouseBoxOpener({
+          storageSid,
           characterId,
           itemId,
           targetCount,
@@ -946,45 +947,32 @@
   }
 
   function refreshWarehouseBoxOpener() {
-    const fields = [...document.querySelectorAll('fieldset')].filter((f) => {
-      const leg = [...f.children].find((c) => c.tagName === 'LEGEND');
-      return leg && /^倉庫(?:\s*[（(]|$)/.test(clean(leg.textContent)) && visible(f);
-    });
-    for (const f of fields) {
-      const list = f.querySelector(':scope > ul');
-      if (!list) continue;
-      for (const li of list.children) {
-        const rawId = warehouseItemId(li);
-        const itemId = rawId ? Number(rawId) : 0;
-        const existing = li.querySelector('[data-roi-wh-open-box]');
-        if (!WAREHOUSE_OPEN_BOXES.has(itemId)) {
-          if (existing) existing.remove();
-          continue;
-        }
-        let btn = existing;
-        if (!btn) {
-          btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'roi-btn roi-btn-warn';
-          btn.dataset.roiWhOpenBox = String(itemId);
-          btn.textContent = '📦 開箱';
-          btn.title = '直接在倉庫領出、開箱並自動存回倉庫';
-          btn.style.cssText = 'margin-left:4px;padding:1px 6px;font-size:11px;';
-          btn.onclick = (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            const currentId = Number(warehouseItemId(li)) || itemId;
-            const nameBtn = li.querySelector('button[aria-label$="的物品資訊"]');
-            const name = clean(nameBtn?.textContent) || WAREHOUSE_OPEN_BOXES.get(currentId);
-            const qtyMatch = clean(li.textContent).match(/×\s*([\d,]+)/);
-            const stock = qtyMatch ? Number(qtyMatch[1].replace(/,/g, '')) : 1;
-            openWarehouseBoxDialog(f, currentId, name, stock);
-          };
-          const anchor = li.querySelector('button[aria-label$="的物品資訊"]');
-          if (anchor) anchor.after(btn);
-          else li.append(btn);
-        }
-        btn.disabled = whBoxOpenBusy;
+    const nativeButtons = [...document.querySelectorAll('button.xp-btn.small')]
+      .filter(button => button.textContent === '開箱…（一次開多個）');
+    const active = new Set();
+    const context = button => getCommittedProps(button, props =>
+      WAREHOUSE_OPEN_BOXES.has(props.itemId) && positiveId(props.where?.sid) && Number.isSafeInteger(props.have));
+    for (const native of nativeButtons) {
+      const props = context(native);
+      if (!props || props.have <= 100) continue;
+      let button = native.nextElementSibling;
+      if (!button?.hasAttribute('data-roi-wh-open-box')) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'roi-btn roi-btn-warn';
+        button.dataset.roiWhOpenBox = '';
+        button.textContent = '連續開箱（超過 100 個）';
+        button.onclick = () => {
+          if (!native.isConnected || native.disabled || whBoxOpenBusy || supplySession) return;
+          const current = context(native);
+          if (current?.have > 100) openWarehouseBoxDialog(native, current.itemId, null, current.have, current.where.sid);
+        };
+        native.after(button);
       }
+      button.disabled = native.disabled || whBoxOpenBusy || Boolean(supplySession);
+      active.add(button);
+    }
+    for (const button of document.querySelectorAll('[data-roi-wh-open-box]')) {
+      if (!active.has(button)) button.remove();
     }
   }
