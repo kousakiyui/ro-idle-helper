@@ -13,7 +13,6 @@ const sourceFiles = [
   'net/pagenet.js',
   'logs/parse.js',
   'warehouse.js',
-  'cart/selection.js',
   'rare.js',
   'settings/loot.js',
   'refine/backpack.js',

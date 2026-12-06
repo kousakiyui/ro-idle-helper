@@ -6,12 +6,12 @@
     paused: false, accMs: 0, lastResumed: Date.now(),
     activeCharId: null, activeCharName: '讀取中...',
     initZenyMap: {}, curZeny: 0, chars: [], charZenyMap: {}, myCharIds: new Set(),
-    kills: 0, bexp: 0, jexp: 0, dmgSum: 0, hits: 0, maxDmg: 0, damageTaken: 0, damageStartMs: 0, pickupQty: 0, hudMetrics: [...defaultHudMetrics],
+    kills: 0, bexp: 0, jexp: 0, dmgSum: 0, hits: 0, maxDmg: 0, damageTaken: 0, pickupQty: 0, hudMetrics: [...defaultHudMetrics],
     loot: Object.create(null), lootRev: 0, renderedLootRev: -1,
     rares: [], rareRev: 0,
     missed: 0,
     sound: false, notify: false, moneyColor: true, itemHover: true, marketHover: true,
-    whProtectPins: true, mvpMergeRoster: false, charAlerts: {}, whProtect: true, whSaleReview: true, whAutoEquipCard: true,
+    whProtectPins: true, mvpMergeRoster: false, charAlerts: {}, whProtect: true, whAutoEquipCard: true,
     whMarks: {}, whAutoLocks: {}, customProtectWords: [],
     hudMin: false, hudPos: null, mktUpperFold: false,
     hudCompactMetrics: [...defaultCompactHudMetrics], hudNumberFormat: 'auto',
@@ -79,7 +79,7 @@
   }
 
   const prefKeys = ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect',
-    'whSaleReview', 'whAutoEquipCard', 'hudMin', 'hudPos', 'mktUpperFold', 'hudMetrics', 'hudCompactMetrics',
+    'whAutoEquipCard', 'hudMin', 'hudPos', 'mktUpperFold', 'hudMetrics', 'hudCompactMetrics',
     'hudNumberFormat', 'charAttentionOnly', 'charAttentionFirst'];
   const prefValueSig = (value) => JSON.stringify(value ?? null);
   // 本頁最後一次與已存值同步時的各欄位；儲存時只寫入與此不同（本頁改過）的欄位。
@@ -92,11 +92,4 @@
       updateStoredValue('ro_lean_prefs_v091', validatePrefs, {}, (latest) => ({ ...latest, ...changed }));
       for (const [key, value] of Object.entries(changed)) prefsSynced.set(key, prefValueSig(value));
     } catch (error) { console.warn('便利助手偏好設定儲存失敗', error); }
-  }
-
-  function setWarehouseSaleReview(enabled) {
-    state.whSaleReview = enabled;
-    savePrefs();
-    for (const input of document.querySelectorAll('[data-roi-wh-sale-review]')) input.checked = enabled;
-    syncHudSettings();
   }

@@ -1,6 +1,4 @@
 
-  let whSaleApproval = null;
-
   const priceOptionKey = 'warehouse-auto-protect-v1';
   const savedPriceOptions = readValidatedSetting(priceOptionKey, validatePriceOptions, {});
   const validThreshold = (n) => Number.isSafeInteger(n) && n > 0 && n <= 1e12;
@@ -243,7 +241,7 @@
     return counts.length === 1 ? Number(counts[0][2]) : null;
   }
 
-  function readSaleItems(field, btn) {
+  function readSaleItems(field) {
     const items = [];
     for (const cb of field.querySelectorAll('li input[type="checkbox"]:checked')) {
       const li = cb.closest('li'), id = warehouseItemId(li);
@@ -255,41 +253,7 @@
       items.push({id, name, qty});
     }
     if (!items.length || items.length !== warehouseTotal(field, '直接賣掉')) throw Error('待售清單與遊戲總項數不同，請清除其他分類的勾選，再分批出售。');
-    return {items, sig:JSON.stringify([clean(btn.textContent),items])};
-  }
-
-  function showWarehouseSaleReview(f, saleBtn, items, sig) {
-    const dlg = document.createElement('dialog');
-    dlg.dataset.roiDialog = '';
-    dlg.style.cssText = 'width:min(540px,calc(100vw - 24px));max-height:80vh;padding:16px 18px;background:var(--roi-surface);color:var(--roi-text);border:1px solid var(--roi-frame);border-radius:var(--roi-radius);box-shadow:0 16px 48px var(--roi-shadow);font-size:13px;backdrop-filter:blur(10px);';
-    dlg.innerHTML = `
-      <div style="font-weight:700;font-size:15px;color:var(--roi-title-text);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:8px;">🛡️ 倉庫待售清單核對（共 ${items.length} 項）</div>
-      <div style="max-height:48vh;overflow:auto;margin-bottom:10px;border:1px solid var(--roi-edge-soft);border-radius:var(--roi-radius-sm);padding:6px 10px;background:var(--roi-inset);scrollbar-width:thin;"></div>
-      <div style="font-size:12px;color:var(--roi-muted);margin-bottom:10px;"><span data-sale-caption></span>｜核對無誤後按「確認出售」，遊戲仍會顯示原生販售確認。</div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button type="button" class="roi-btn" id="wh-rev-cancel">取消</button>
-        <button type="button" class="roi-btn roi-btn-ok" id="wh-rev-ok">確認出售</button>
-      </div>
-    `;
-    const itemsBox = dlg.children[1];
-    for (const item of items) {
-      const row = element('div', null, 'display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed var(--roi-edge)');
-      row.append(element('span', item.name), element('b', '×' + item.qty.toLocaleString(), 'color:var(--roi-success)'));
-      itemsBox.append(row);
-    }
-    dlg.querySelector('[data-sale-caption]').textContent = clean(saleBtn.textContent);
-    document.body.appendChild(dlg);
-    // Esc 關閉時也要移除對話框，避免殘留節點與重複 id。
-    dlg.addEventListener('close', () => dlg.remove());
-    dlg.querySelector('#wh-rev-cancel').onclick = () => { whSaleApproval = null; dlg.close(); dlg.remove(); };
-    dlg.querySelector('#wh-rev-ok').onclick = () => {
-      whSaleApproval = { sig, field: f, saleBtn, until: Date.now() + 15000 };
-      saleBtn.click();
-      dlg.close(); dlg.remove();
-      const st = f.querySelector('[data-ro-wh-status]');
-      if (st) st.textContent = '已送出遊戲原生販售確認';
-    };
-    dlg.showModal();
+    return items;
   }
 
   let whSearchBusy = false;
@@ -314,13 +278,6 @@
         };
         const stSpan = document.createElement('span');
         stSpan.dataset.roWhStatus = ''; stSpan.style.color = 'var(--roi-warning)';
-        const review = document.createElement('input');
-        review.type = 'checkbox';
-        review.dataset.roiWhSaleReview = '';
-        review.checked = state.whSaleReview;
-        review.onchange = () => setWarehouseSaleReview(review.checked);
-        const reviewLabel = document.createElement('label');
-        reviewLabel.append(review, ' 出售前清單核對');
         const pinsLabel = document.createElement('label');
         const pinsSwitch = document.createElement('input');
         pinsSwitch.type = 'checkbox';
@@ -347,14 +304,13 @@
           }, 'roi-btn-warn'),
           mkBtn('🔒 本頁全鎖', () => bulkWhLock(f, true)),
           mkBtn('🔓 本頁全解', () => bulkWhLock(f, false)),
-          pinsLabel, reviewLabel,
+          pinsLabel,
           stSpan
         );
         f.insertBefore(bar, [...f.children].find((c) => c.tagName === 'UL') || null);
       }
 
       bar.querySelector('[data-roi-protect-pins]').checked = state.whProtectPins;
-      bar.querySelector('[data-roi-wh-sale-review]').checked = state.whSaleReview;
       const list = f.querySelector(':scope > ul');
       if (!list) continue;
       for (const li of list.children) {
@@ -514,21 +470,14 @@
       }
       if (/^直接賣掉\s*\d+\s*項/.test(cap) && state.whProtect) {
         refreshWarehouse();
-        let review;
-        try { review = readSaleItems(f, btn); }
+        if (!/^倉庫(?:\s*[（(]|$)/.test(clean(f.querySelector(':scope > legend')?.textContent))) return;
+        try { readSaleItems(f); }
         catch (err) {
-          e.preventDefault(); e.stopImmediatePropagation(); whSaleApproval = null;
+          e.preventDefault(); e.stopImmediatePropagation();
           const status = f.querySelector('[data-ro-wh-status]');
           if (status) status.textContent = err.message;
           return;
         }
-        const approval = whSaleApproval;
-        whSaleApproval = null;
-        if (approval?.field === f && approval.saleBtn === btn && Date.now() <= approval.until && approval.sig === review.sig) return;
-        if (!state.whSaleReview) return;
-        e.preventDefault(); e.stopImmediatePropagation();
-        showWarehouseSaleReview(f, btn, review.items, review.sig);
-        return;
       }
     }
     if (e.target instanceof HTMLInputElement && e.target.type === 'checkbox') {
@@ -539,34 +488,6 @@
           getLockReason(itemId, itemName, clean(li.textContent))) {
         e.preventDefault(); e.stopImmediatePropagation(); return;
       }
-      if (!(e.ctrlKey || e.metaKey)) return;
-      const verb = clean(e.target.getAttribute('aria-label')).match(/^(賣掉|存入|取出|領出)\s/)?.[1];
-      if (!verb) return;
-      const action = verb === '賣掉' ? '直接賣掉' : verb;
-      const initialTotal = warehouseTotal(f, action);
-      if (initialTotal == null) return;
-      if (e.target.checked && initialTotal >= 100) { e.preventDefault(); e.stopImmediatePropagation(); return; }
-      const src = li?.querySelector('img[src*="/client/item/"]')?.getAttribute('src');
-      if (!src) return;
-      const source = e.target;
-      const next = source.checked;
-      setTimeout(() => {
-        if (e.defaultPrevented || !f.isConnected || !f.contains(source) || source.checked !== next) return;
-        if (source.closest('li')?.querySelector('img[src*="/client/item/"]')?.getAttribute('src') !== src) return;
-        const rows = [...f.querySelectorAll('li')];
-        const total = warehouseTotal(f, action);
-        if (total == null) return;
-        let count = Math.max(total, initialTotal + (next ? 1 : -1));
-        for (const row of rows) {
-          if (next && count >= 100) break;
-          const cb = row.querySelector('input[type="checkbox"]');
-          if (!cb || !f.contains(cb) || cb === source || cb.disabled || cb.checked === next) continue;
-          if (row.querySelector('img[src*="/client/item/"]')?.getAttribute('src') !== src) continue;
-          if (next && row.dataset.roiWhLocked !== undefined && clean(cb.getAttribute('aria-label')).startsWith('賣掉 ')) continue;
-          cb.click();
-          if (cb.checked === next) count += next ? 1 : -1;
-        }
-      }, 0);
     }
   }, true);
 

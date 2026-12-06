@@ -10,7 +10,7 @@ const hook = `page.roiTestDisplay = {
 assert.match(source, /\}\)\(\);\s*$/);
 const script = source.replace(/\}\)\(\);\s*$/, hook + '\n})();');
 const key = 'ro_lean_prefs_v091';
-const preferences = new Map([[key, { hudMetrics: ['zeny', 'bexp'] }]]);
+const preferences = new Map([[key, { hudMetrics: ['zeny', 'dmg', 'bexp'], hudCompactMetrics: ['dmg'] }]]);
 
 function boot(layout) {
   const dom = new JSDOM('<!doctype html><head><link rel="modulepreload" href="/assets/pack-test.js"></head><body></body>', {
@@ -56,13 +56,15 @@ async function run() {
     first.updateHUD();
     check('完整模式保留舊欄位設定和順序，預設使用響應式欄數', () => {
       assert.deepEqual(first.metrics(), ['zeny', 'bexp']);
+      assert.equal(first.get('#u-dmg'), null);
+      assert.equal(first.get('[data-ro-metric-pref="dmg"]'), null);
       assert.equal(first.get('#roi-hud-metrics').dataset.columns, 'auto');
       assert.match(first.get('style[data-roi-style]').textContent, /@media \(max-width:420px\)\s*\{\s*#roi-hud-metrics\[data-columns="auto"\] \{ grid-template-columns:minmax\(0,1fr\)/);
     });
     first.change('#c-hud-view', 'compact');
     first.change('#c-hud-columns', 'one');
     check('各分頁可單獨選完整、精簡與欄數，精簡模式另有欄位清單', () => {
-      assert.deepEqual(first.metrics(), ['dmg', 'kph', 'zeny']);
+      assert.deepEqual(first.metrics(), ['kph', 'zeny']);
       assert.equal(first.get('#roi-hud-metrics').dataset.columns, 'one');
       assert.deepEqual(JSON.parse(first.w.sessionStorage.getItem('roi-hud-layout-v1')), { view: 'compact', columns: 'one' });
       assert.equal(second.get('#roi-hud-metrics').dataset.view, 'full');
@@ -70,10 +72,10 @@ async function run() {
     });
     first.get('[data-ro-metric-setting="zeny"] button[data-ro-metric-move="-1"]').click();
     check('移動與勾選精簡欄位會更新畫面與偏好，完整模式保留原排序', () => {
-      assert.deepEqual(first.metrics(), ['dmg', 'zeny', 'kph']);
-      assert.deepEqual(preferences.get(key).hudCompactMetrics, ['dmg', 'zeny', 'kph']);
+      assert.deepEqual(first.metrics(), ['zeny', 'kph']);
+      assert.deepEqual(preferences.get(key).hudCompactMetrics, ['zeny', 'kph']);
       first.get('[data-ro-metric-pref="kph"]').click();
-      assert.deepEqual(first.metrics(), ['dmg', 'zeny']);
+      assert.deepEqual(first.metrics(), ['zeny']);
       first.change('#c-hud-view', 'full');
       assert.deepEqual(first.metrics(), ['zeny', 'bexp']);
     });

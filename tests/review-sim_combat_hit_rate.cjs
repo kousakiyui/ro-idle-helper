@@ -11,7 +11,7 @@ const env = {
   recordMvpLog() {}, scheduleLogBatch() {}
 };
 const production = read('  const rxRareDrop =', '  const mvpBattleHistory =')
-  + read('  const rxExpLog =', '  let whSaleApproval =')
+  + read('  const rxExpLog =', '  const priceOptionKey =')
   + 'const logSnapshots = [];\n'
   + read('  function flushLogBatch(', '  function scheduleLogBatch(')
   + read('  function queueLogLine(', '  function clearQueuedCharacterLogs(');

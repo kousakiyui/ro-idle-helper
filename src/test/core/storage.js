@@ -16,18 +16,18 @@
     }
   }
   const hudMetricLabels = {
-    bexp: 'Base EXP/h', jexp: 'Job EXP/h', kph: '擊殺 (累計)', dmg: 'DPS',
+    bexp: 'Base EXP/h', jexp: 'Job EXP/h', kph: '擊殺 (累計)',
     zeny: '隨身 Zeny (本角淨變動)', miss: '漏撿', total: '總輸出', peak: '最高單次傷害',
     hits: '傷害次數（累計）', hitRate: '每秒傷害次數（交戰）', taken: '承受傷害', pickups: '一般撿取量'
   };
-  const defaultHudMetrics = ['bexp', 'jexp', 'kph', 'dmg', 'zeny', 'miss'];
-  const defaultCompactHudMetrics = ['dmg', 'kph', 'zeny'];
+  const defaultHudMetrics = ['bexp', 'jexp', 'kph', 'zeny', 'miss'];
+  const defaultCompactHudMetrics = ['kph', 'zeny'];
   const hudNumberFormats = { auto: '自動（萬／億）', wan: '以萬顯示', yi: '以億顯示', full: '完整數字' };
 
   function validatePrefs(value) {
     if (!isPlainRecord(value)) throw Error('偏好設定格式不符');
     const result = {};
-    for (const key of ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect', 'whSaleReview', 'whAutoEquipCard', 'hudMin', 'mktUpperFold', 'charAttentionOnly', 'charAttentionFirst']) {
+    for (const key of ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect', 'whAutoEquipCard', 'hudMin', 'mktUpperFold', 'charAttentionOnly', 'charAttentionFirst']) {
       if (!Object.hasOwn(value, key)) continue;
       if (typeof value[key] !== 'boolean') throw Error('偏好設定的 ' + key + ' 必須是開關');
       result[key] = value[key];
@@ -35,9 +35,12 @@
     for (const key of ['hudMetrics', 'hudCompactMetrics']) {
       if (!Object.hasOwn(value, key)) continue;
       const metrics = value[key];
-      if (!Array.isArray(metrics) || metrics.length > Object.keys(hudMetricLabels).length ||
-          metrics.some(key => typeof key !== 'string' || !Object.hasOwn(hudMetricLabels, key))) throw Error('儀表盤欄位不符');
-      result[key] = [...new Set(metrics)];
+      if (!Array.isArray(metrics) || metrics.length > Object.keys(hudMetricLabels).length + 1 ||
+          metrics.some(key => typeof key !== 'string' || (key !== 'dmg' && !Object.hasOwn(hudMetricLabels, key)))) throw Error('儀表盤欄位不符');
+      const current = [...new Set(metrics.filter(metric => metric !== 'dmg'))];
+      result[key] = !current.length && metrics.includes('dmg')
+        ? [...(key === 'hudMetrics' ? defaultHudMetrics : defaultCompactHudMetrics)]
+        : current;
     }
     if (Object.hasOwn(value, 'hudNumberFormat')) {
       if (typeof value.hudNumberFormat !== 'string' || !Object.hasOwn(hudNumberFormats, value.hudNumberFormat)) {

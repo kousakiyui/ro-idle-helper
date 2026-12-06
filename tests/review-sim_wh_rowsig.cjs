@@ -57,7 +57,7 @@ gem.checked = true;
 const sale = document.createElement('button');
 sale.textContent = '直接賣掉 1 項';
 const readSale = () => api.readSaleItems(document.querySelector('#wh'), sale);
-const reviewed = readSale().items[0];
+const reviewed = readSale()[0];
 check('舊版無圖示：從已提交的倉庫列核對物品與數量', reviewed.id === '909' && reviewed.qty === 30);
 const saleError = () => { try { readSale(); } catch (error) { return error.message; } };
 state.whMarks['909'] = 'lock';

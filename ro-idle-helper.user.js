@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手
 // @namespace    local.ro-idle.warehouse-helper
-// @version      3.5.17
-// @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及 Ctrl／⌘ 快選。
+// @version      3.5.18
+// @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
 // @grant        unsafeWindow
@@ -31,18 +31,18 @@
     }
   }
   const hudMetricLabels = {
-    bexp: 'Base EXP/h', jexp: 'Job EXP/h', kph: '擊殺 (累計)', dmg: 'DPS',
+    bexp: 'Base EXP/h', jexp: 'Job EXP/h', kph: '擊殺 (累計)',
     zeny: '隨身 Zeny (本角淨變動)', miss: '漏撿', total: '總輸出', peak: '最高單次傷害',
     hits: '傷害次數（累計）', hitRate: '每秒傷害次數（交戰）', taken: '承受傷害', pickups: '一般撿取量'
   };
-  const defaultHudMetrics = ['bexp', 'jexp', 'kph', 'dmg', 'zeny', 'miss'];
-  const defaultCompactHudMetrics = ['dmg', 'kph', 'zeny'];
+  const defaultHudMetrics = ['bexp', 'jexp', 'kph', 'zeny', 'miss'];
+  const defaultCompactHudMetrics = ['kph', 'zeny'];
   const hudNumberFormats = { auto: '自動（萬／億）', wan: '以萬顯示', yi: '以億顯示', full: '完整數字' };
 
   function validatePrefs(value) {
     if (!isPlainRecord(value)) throw Error('偏好設定格式不符');
     const result = {};
-    for (const key of ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect', 'whSaleReview', 'whAutoEquipCard', 'hudMin', 'mktUpperFold', 'charAttentionOnly', 'charAttentionFirst']) {
+    for (const key of ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect', 'whAutoEquipCard', 'hudMin', 'mktUpperFold', 'charAttentionOnly', 'charAttentionFirst']) {
       if (!Object.hasOwn(value, key)) continue;
       if (typeof value[key] !== 'boolean') throw Error('偏好設定的 ' + key + ' 必須是開關');
       result[key] = value[key];
@@ -50,9 +50,12 @@
     for (const key of ['hudMetrics', 'hudCompactMetrics']) {
       if (!Object.hasOwn(value, key)) continue;
       const metrics = value[key];
-      if (!Array.isArray(metrics) || metrics.length > Object.keys(hudMetricLabels).length ||
-          metrics.some(key => typeof key !== 'string' || !Object.hasOwn(hudMetricLabels, key))) throw Error('儀表盤欄位不符');
-      result[key] = [...new Set(metrics)];
+      if (!Array.isArray(metrics) || metrics.length > Object.keys(hudMetricLabels).length + 1 ||
+          metrics.some(key => typeof key !== 'string' || (key !== 'dmg' && !Object.hasOwn(hudMetricLabels, key)))) throw Error('儀表盤欄位不符');
+      const current = [...new Set(metrics.filter(metric => metric !== 'dmg'))];
+      result[key] = !current.length && metrics.includes('dmg')
+        ? [...(key === 'hudMetrics' ? defaultHudMetrics : defaultCompactHudMetrics)]
+        : current;
     }
     if (Object.hasOwn(value, 'hudNumberFormat')) {
       if (typeof value.hudNumberFormat !== 'string' || !Object.hasOwn(hudNumberFormats, value.hudNumberFormat)) {
@@ -754,12 +757,12 @@
     paused: false, accMs: 0, lastResumed: Date.now(),
     activeCharId: null, activeCharName: '讀取中...',
     initZenyMap: {}, curZeny: 0, chars: [], charZenyMap: {}, myCharIds: new Set(),
-    kills: 0, bexp: 0, jexp: 0, dmgSum: 0, hits: 0, maxDmg: 0, damageTaken: 0, damageStartMs: 0, pickupQty: 0, hudMetrics: [...defaultHudMetrics],
+    kills: 0, bexp: 0, jexp: 0, dmgSum: 0, hits: 0, maxDmg: 0, damageTaken: 0, pickupQty: 0, hudMetrics: [...defaultHudMetrics],
     loot: Object.create(null), lootRev: 0, renderedLootRev: -1,
     rares: [], rareRev: 0,
     missed: 0,
     sound: false, notify: false, moneyColor: true, itemHover: true, marketHover: true,
-    whProtectPins: true, mvpMergeRoster: false, charAlerts: {}, whProtect: true, whSaleReview: true, whAutoEquipCard: true,
+    whProtectPins: true, mvpMergeRoster: false, charAlerts: {}, whProtect: true, whAutoEquipCard: true,
     whMarks: {}, whAutoLocks: {}, customProtectWords: [],
     hudMin: false, hudPos: null, mktUpperFold: false,
     hudCompactMetrics: [...defaultCompactHudMetrics], hudNumberFormat: 'auto',
@@ -827,7 +830,7 @@
   }
 
   const prefKeys = ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect',
-    'whSaleReview', 'whAutoEquipCard', 'hudMin', 'hudPos', 'mktUpperFold', 'hudMetrics', 'hudCompactMetrics',
+    'whAutoEquipCard', 'hudMin', 'hudPos', 'mktUpperFold', 'hudMetrics', 'hudCompactMetrics',
     'hudNumberFormat', 'charAttentionOnly', 'charAttentionFirst'];
   const prefValueSig = (value) => JSON.stringify(value ?? null);
   // 本頁最後一次與已存值同步時的各欄位；儲存時只寫入與此不同（本頁改過）的欄位。
@@ -840,13 +843,6 @@
       updateStoredValue('ro_lean_prefs_v091', validatePrefs, {}, (latest) => ({ ...latest, ...changed }));
       for (const [key, value] of Object.entries(changed)) prefsSynced.set(key, prefValueSig(value));
     } catch (error) { console.warn('便利助手偏好設定儲存失敗', error); }
-  }
-
-  function setWarehouseSaleReview(enabled) {
-    state.whSaleReview = enabled;
-    savePrefs();
-    for (const input of document.querySelectorAll('[data-roi-wh-sale-review]')) input.checked = enabled;
-    syncHudSettings();
   }
 
   function findTownSearchUI(visibleOnly = false) {
@@ -1104,7 +1100,6 @@
             if (state.activeCharId != null) {
               clearQueuedCharacterLogs();
               state.dmgSum = state.hits = state.maxDmg = state.damageTaken = 0;
-              state.damageStartMs = state.accMs + (state.paused ? 0 : Date.now() - state.lastResumed);
             }
             refineIdentityEpoch++;
             pageNet.events.dispatchEvent(new Event('ui-abort'));
@@ -1418,8 +1413,6 @@
     if (t.includes('沒有撿起的物品消失了')) state.missed++;
   }
 
-  let whSaleApproval = null;
-
   const priceOptionKey = 'warehouse-auto-protect-v1';
   const savedPriceOptions = readValidatedSetting(priceOptionKey, validatePriceOptions, {});
   const validThreshold = (n) => Number.isSafeInteger(n) && n > 0 && n <= 1e12;
@@ -1662,7 +1655,7 @@
     return counts.length === 1 ? Number(counts[0][2]) : null;
   }
 
-  function readSaleItems(field, btn) {
+  function readSaleItems(field) {
     const items = [];
     for (const cb of field.querySelectorAll('li input[type="checkbox"]:checked')) {
       const li = cb.closest('li'), id = warehouseItemId(li);
@@ -1674,41 +1667,7 @@
       items.push({id, name, qty});
     }
     if (!items.length || items.length !== warehouseTotal(field, '直接賣掉')) throw Error('待售清單與遊戲總項數不同，請清除其他分類的勾選，再分批出售。');
-    return {items, sig:JSON.stringify([clean(btn.textContent),items])};
-  }
-
-  function showWarehouseSaleReview(f, saleBtn, items, sig) {
-    const dlg = document.createElement('dialog');
-    dlg.dataset.roiDialog = '';
-    dlg.style.cssText = 'width:min(540px,calc(100vw - 24px));max-height:80vh;padding:16px 18px;background:var(--roi-surface);color:var(--roi-text);border:1px solid var(--roi-frame);border-radius:var(--roi-radius);box-shadow:0 16px 48px var(--roi-shadow);font-size:13px;backdrop-filter:blur(10px);';
-    dlg.innerHTML = `
-      <div style="font-weight:700;font-size:15px;color:var(--roi-title-text);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:8px;">🛡️ 倉庫待售清單核對（共 ${items.length} 項）</div>
-      <div style="max-height:48vh;overflow:auto;margin-bottom:10px;border:1px solid var(--roi-edge-soft);border-radius:var(--roi-radius-sm);padding:6px 10px;background:var(--roi-inset);scrollbar-width:thin;"></div>
-      <div style="font-size:12px;color:var(--roi-muted);margin-bottom:10px;"><span data-sale-caption></span>｜核對無誤後按「確認出售」，遊戲仍會顯示原生販售確認。</div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button type="button" class="roi-btn" id="wh-rev-cancel">取消</button>
-        <button type="button" class="roi-btn roi-btn-ok" id="wh-rev-ok">確認出售</button>
-      </div>
-    `;
-    const itemsBox = dlg.children[1];
-    for (const item of items) {
-      const row = element('div', null, 'display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed var(--roi-edge)');
-      row.append(element('span', item.name), element('b', '×' + item.qty.toLocaleString(), 'color:var(--roi-success)'));
-      itemsBox.append(row);
-    }
-    dlg.querySelector('[data-sale-caption]').textContent = clean(saleBtn.textContent);
-    document.body.appendChild(dlg);
-    // Esc 關閉時也要移除對話框，避免殘留節點與重複 id。
-    dlg.addEventListener('close', () => dlg.remove());
-    dlg.querySelector('#wh-rev-cancel').onclick = () => { whSaleApproval = null; dlg.close(); dlg.remove(); };
-    dlg.querySelector('#wh-rev-ok').onclick = () => {
-      whSaleApproval = { sig, field: f, saleBtn, until: Date.now() + 15000 };
-      saleBtn.click();
-      dlg.close(); dlg.remove();
-      const st = f.querySelector('[data-ro-wh-status]');
-      if (st) st.textContent = '已送出遊戲原生販售確認';
-    };
-    dlg.showModal();
+    return items;
   }
 
   let whSearchBusy = false;
@@ -1733,13 +1692,6 @@
         };
         const stSpan = document.createElement('span');
         stSpan.dataset.roWhStatus = ''; stSpan.style.color = 'var(--roi-warning)';
-        const review = document.createElement('input');
-        review.type = 'checkbox';
-        review.dataset.roiWhSaleReview = '';
-        review.checked = state.whSaleReview;
-        review.onchange = () => setWarehouseSaleReview(review.checked);
-        const reviewLabel = document.createElement('label');
-        reviewLabel.append(review, ' 出售前清單核對');
         const pinsLabel = document.createElement('label');
         const pinsSwitch = document.createElement('input');
         pinsSwitch.type = 'checkbox';
@@ -1766,14 +1718,13 @@
           }, 'roi-btn-warn'),
           mkBtn('🔒 本頁全鎖', () => bulkWhLock(f, true)),
           mkBtn('🔓 本頁全解', () => bulkWhLock(f, false)),
-          pinsLabel, reviewLabel,
+          pinsLabel,
           stSpan
         );
         f.insertBefore(bar, [...f.children].find((c) => c.tagName === 'UL') || null);
       }
 
       bar.querySelector('[data-roi-protect-pins]').checked = state.whProtectPins;
-      bar.querySelector('[data-roi-wh-sale-review]').checked = state.whSaleReview;
       const list = f.querySelector(':scope > ul');
       if (!list) continue;
       for (const li of list.children) {
@@ -1933,21 +1884,14 @@
       }
       if (/^直接賣掉\s*\d+\s*項/.test(cap) && state.whProtect) {
         refreshWarehouse();
-        let review;
-        try { review = readSaleItems(f, btn); }
+        if (!/^倉庫(?:\s*[（(]|$)/.test(clean(f.querySelector(':scope > legend')?.textContent))) return;
+        try { readSaleItems(f); }
         catch (err) {
-          e.preventDefault(); e.stopImmediatePropagation(); whSaleApproval = null;
+          e.preventDefault(); e.stopImmediatePropagation();
           const status = f.querySelector('[data-ro-wh-status]');
           if (status) status.textContent = err.message;
           return;
         }
-        const approval = whSaleApproval;
-        whSaleApproval = null;
-        if (approval?.field === f && approval.saleBtn === btn && Date.now() <= approval.until && approval.sig === review.sig) return;
-        if (!state.whSaleReview) return;
-        e.preventDefault(); e.stopImmediatePropagation();
-        showWarehouseSaleReview(f, btn, review.items, review.sig);
-        return;
       }
     }
     if (e.target instanceof HTMLInputElement && e.target.type === 'checkbox') {
@@ -1958,34 +1902,6 @@
           getLockReason(itemId, itemName, clean(li.textContent))) {
         e.preventDefault(); e.stopImmediatePropagation(); return;
       }
-      if (!(e.ctrlKey || e.metaKey)) return;
-      const verb = clean(e.target.getAttribute('aria-label')).match(/^(賣掉|存入|取出|領出)\s/)?.[1];
-      if (!verb) return;
-      const action = verb === '賣掉' ? '直接賣掉' : verb;
-      const initialTotal = warehouseTotal(f, action);
-      if (initialTotal == null) return;
-      if (e.target.checked && initialTotal >= 100) { e.preventDefault(); e.stopImmediatePropagation(); return; }
-      const src = li?.querySelector('img[src*="/client/item/"]')?.getAttribute('src');
-      if (!src) return;
-      const source = e.target;
-      const next = source.checked;
-      setTimeout(() => {
-        if (e.defaultPrevented || !f.isConnected || !f.contains(source) || source.checked !== next) return;
-        if (source.closest('li')?.querySelector('img[src*="/client/item/"]')?.getAttribute('src') !== src) return;
-        const rows = [...f.querySelectorAll('li')];
-        const total = warehouseTotal(f, action);
-        if (total == null) return;
-        let count = Math.max(total, initialTotal + (next ? 1 : -1));
-        for (const row of rows) {
-          if (next && count >= 100) break;
-          const cb = row.querySelector('input[type="checkbox"]');
-          if (!cb || !f.contains(cb) || cb === source || cb.disabled || cb.checked === next) continue;
-          if (row.querySelector('img[src*="/client/item/"]')?.getAttribute('src') !== src) continue;
-          if (next && row.dataset.roiWhLocked !== undefined && clean(cb.getAttribute('aria-label')).startsWith('賣掉 ')) continue;
-          cb.click();
-          if (cb.checked === next) count += next ? 1 : -1;
-        }
-      }, 0);
     }
   }, true);
 
@@ -2486,143 +2402,6 @@
       }
     }
   }
-
-  // Match by inventory item ID so this works with classic icons hidden and unidentified items.
-  document.addEventListener('click', (event) => {
-    const source = event.target;
-    if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.defaultPrevented
-        || !(source instanceof HTMLInputElement) || source.disabled
-        || !source.matches('input[type="checkbox"][aria-label^="放入 "]')) return;
-
-    const field = source.closest('fieldset');
-    const legend = clean(field?.querySelector(':scope > legend')?.textContent);
-    if (!/^手推車(?:[ (]|$)/.test(legend)) return;
-    const list = source.closest('ul');
-    if (!list || !field.contains(list)) return;
-    const selector = 'input[type="checkbox"][aria-label^="放入 "]';
-    const snapshot = readFiberForUi(() => getCommittedProps(source, (props) => props.snap?.cart && Array.isArray(props.snap.inventory)))?.snap;
-    if (!snapshot || snapshot.vend) return;
-
-    const items = new Map(snapshot.inventory.map((item) => [String(item.uid), item.itemId]));
-    const itemIdFor = (box) => items.get(getReactFiber(box.closest('li'))?.key);
-    const itemId = itemIdFor(source);
-    if (!itemId) return;
-    const next = source.checked;
-    const countSelected = () => list.querySelectorAll(selector + ':checked').length;
-    if (next && countSelected() > 100) {
-      event.preventDefault();
-      return;
-    }
-
-    setTimeout(() => {
-      if (event.defaultPrevented || !visible(list) || !list.contains(source) || source.disabled
-          || source.checked !== next || itemIdFor(source) !== itemId) return;
-      for (const box of list.querySelectorAll(selector)) {
-        if (next && countSelected() >= 100) break;
-        if (box === source || box.disabled || box.checked === next || !visible(box) || itemIdFor(box) !== itemId) continue;
-        box.click();
-      }
-    }, 0);
-  }, true);
-
-  const tradeGroupSelector = 'input[type="checkbox"][aria-label^="交易 "]';
-  const guildGroupSelector = 'input[type="checkbox"][aria-label^="選擇 "]';
-
-  function nativeSelectionKey(box) {
-    return positiveId(getReactFiber(box.closest('li'))?.key);
-  }
-
-  function nativeSelectionBoxes(list, selector) {
-    return [...list.querySelectorAll(selector)].filter((box) => box.closest('ul') === list);
-  }
-
-  function readTradeSelection(list) {
-    return readFiberForUi(() => getCommittedProps(list, (props) =>
-      props.trade?.status === 'open' &&
-      (positiveId(props.trade.id) || /^[\w-]{1,80}$/.test(typeof props.trade.id === 'string' ? props.trade.id : '')) &&
-      Array.isArray(props.snap?.inventory) && typeof props.call === 'function'));
-  }
-
-  function readGuildSelection(list) {
-    if (!['背包', '公會倉庫'].includes(list.getAttribute('aria-label'))) return null;
-    const panel = readFiberForUi(() => getCommittedProps(list, (props) =>
-      typeof props.title === 'string' && /^公會倉庫[（(]/.test(props.title)));
-    if (!panel) return null;
-    return readFiberForUi(() => getCommittedProps(list, (props) =>
-      props.label === list.getAttribute('aria-label') && Array.isArray(props.items) &&
-      isPlainRecord(props.picked) && typeof props.onChange === 'function'));
-  }
-
-  document.addEventListener('click', (event) => {
-    const source = event.target;
-    if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.defaultPrevented ||
-        !(source instanceof HTMLInputElement) || source.disabled) return;
-    const trade = source.matches(tradeGroupSelector);
-    if (!trade && !source.matches(guildGroupSelector)) return;
-    const list = source.closest('ul');
-    const key = nativeSelectionKey(source);
-    if (!list || !key || !visible(list)) return;
-    const next = source.checked;
-    const epoch = refineIdentityEpoch;
-    const stillCurrent = () => !document.hidden && epoch === refineIdentityEpoch &&
-      visible(list) && list.contains(source) && nativeSelectionKey(source) === key;
-
-    if (trade) {
-      const initial = readTradeSelection(list);
-      const itemId = initial?.snap.inventory.find((item) => item.uid === key)?.itemId;
-      if (!positiveId(itemId) || initial.busy) return;
-      const tradeId = initial.trade.id;
-      queueMicrotask(() => {
-        if (event.defaultPrevented || !stillCurrent() || source.checked !== next) return;
-        const current = readTradeSelection(list);
-        if (!current || current.busy || current.trade.id !== tradeId) return;
-        const items = new Map(current.snap.inventory.map((item) => [item.uid, item.itemId]));
-        if (items.get(key) !== itemId) return;
-        const boxes = nativeSelectionBoxes(list, tradeGroupSelector);
-        let room = 10 - boxes.filter((box) => box.checked).length;
-        for (const box of boxes) {
-          if (next && room <= 0) break;
-          if (box === source || box.disabled || !visible(box) || box.checked === next ||
-              items.get(nativeSelectionKey(box)) !== itemId) continue;
-          box.click();
-          if (next) room--;
-        }
-      });
-      return;
-    }
-
-    const initial = readGuildSelection(list);
-    const itemId = initial?.items.find((item) => item.key === key)?.itemId;
-    if (!positiveId(itemId)) return;
-    // Native guild checkboxes replace the whole draft. Commit one complete selection
-    // so consecutive toggles cannot overwrite each other with an older render.
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    queueMicrotask(() => {
-      if (!stillCurrent()) return;
-      const current = readGuildSelection(list);
-      if (!current || current.onChange !== initial.onChange ||
-          current.items.find((item) => item.key === key)?.itemId !== itemId) return;
-      const picked = { ...current.picked };
-      const limit = current.max;
-      if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) return;
-      let room = limit === undefined ? Infinity : limit - Object.keys(picked).length;
-      const byKey = new Map(current.items.map((item) => [item.key, item]));
-      const boxes = nativeSelectionBoxes(list, guildGroupSelector);
-      // Give the clicked item the first available slot.
-      for (const box of [source, ...boxes.filter((box) => box !== source)]) {
-        const rowKey = nativeSelectionKey(box);
-        const item = byKey.get(rowKey);
-        if (box.disabled || !visible(box) || item?.itemId !== itemId || Object.hasOwn(picked, rowKey) === next) continue;
-        if (!next) delete picked[rowKey];
-        else if (room > 0 && Number.isSafeInteger(item.qty) && item.qty > 0) {
-          picked[rowKey] = item.qty;
-          room--;
-        }
-      }
-      current.onChange(picked);
-    });
-  }, true);
 
   const rarePanels = new WeakMap(), rareKnownRoots = new Set(), rareLastMap = new WeakMap();
   let rareDiscoveryVersion = 0, rareRootCache = null;
@@ -5617,7 +5396,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.17</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.18</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -5634,8 +5413,8 @@
           </div>
           <div id="roi-hud-metrics" data-view="${hudLayout.view}" data-columns="${hudLayout.columns}">
             ${metricKeys.map((key) => `<div class="ro-box" data-roi-metric="${key}" ${initialMetrics.includes(key) ? '' : 'hidden'}>
-              <small style="color:var(--roi-muted);font-size:11px;" ${key === 'dmg' ? 'title="本角色在監測期間的輸出 ÷ 未暫停秒數，包含待機時間"' : key === 'hitRate' ? 'title="只計已記錄起訖的交戰，從發現怪物到擊倒。搜尋與待機不計。"' : ''}>${hudMetricLabels[key]}</small>
-              <div id="u-${key}" style="font-size:14px;font-weight:700;color:${key === 'dmg' ? 'var(--roi-damage)' : 'var(--roi-info)'};margin-top:2px;">0</div>
+              <small style="color:var(--roi-muted);font-size:11px;" ${key === 'hitRate' ? 'title="只計已記錄起訖的交戰，從發現怪物到擊倒。搜尋與待機不計。"' : ''}>${hudMetricLabels[key]}</small>
+              <div id="u-${key}" style="font-size:14px;font-weight:700;color:var(--roi-info);margin-top:2px;">0</div>
             </div>`).join('')}
           </div>
           <div style="display:flex;gap:6px;">
@@ -5688,7 +5467,6 @@
           </fieldset>
           <fieldset class="ro-box"><legend>倉庫</legend>
             <label><input type="checkbox" data-ro-pref="whProtectPins"> 清倉排除自選（★）</label>
-            <label><input type="checkbox" data-ro-pref="whSaleReview"> 出售前清單核對</label>
             <label><input type="checkbox" data-ro-pref="whAutoEquipCard"> 自動保護卡片、精煉或有洞裝備</label>
             <label><input type="checkbox" id="c-price-lock"> 掛牌價自動保護</label>
             <label>保護門檻 <input type="number" id="c-price-threshold" min="1" max="1000000000000" step="1" value="${priceOptions.threshold}"> Zeny</label>
@@ -5928,10 +5706,6 @@
     for (const input of settings.querySelectorAll('[data-ro-pref]')) {
       input.onchange = () => {
         const key = input.dataset.roPref;
-        if (key === 'whSaleReview') {
-          setWarehouseSaleReview(input.checked);
-          return;
-        }
         state[key] = input.checked;
         savePrefs();
         if (key === 'itemHover' || key === 'marketHover') hideTooltip();
@@ -6027,7 +5801,7 @@
     };
     document.getElementById('b-reset').onclick = () => {
       combatHitMeter.reset();
-      state.accMs = 0; state.lastResumed = Date.now(); state.kills = 0; state.bexp = 0; state.jexp = 0; state.dmgSum = 0; state.hits = 0; state.maxDmg = 0; state.damageTaken = 0; state.damageStartMs = 0; state.pickupQty = 0; state.missed = 0;
+      state.accMs = 0; state.lastResumed = Date.now(); state.kills = 0; state.bexp = 0; state.jexp = 0; state.dmgSum = 0; state.hits = 0; state.maxDmg = 0; state.damageTaken = 0; state.pickupQty = 0; state.missed = 0;
       state.loot = Object.create(null); state.lootRev++; state.renderedLootRev = -1;
       if (state.activeCharId) state.initZenyMap[state.activeCharId] = state.curZeny;
       document.getElementById('u-llist').innerHTML = '尚無撿取紀錄...';
@@ -6046,7 +5820,6 @@
       bexp,
       jexp: document.getElementById('u-jexp'),
       kph: document.getElementById('u-kph'),
-      dmg: document.getElementById('u-dmg'),
       total: document.getElementById('u-total'),
       peak: document.getElementById('u-peak'),
       hits: document.getElementById('u-hits'),
@@ -6096,8 +5869,6 @@
     refs.bexp.textContent = number(state.bexp / hrs);
     refs.jexp.textContent = number(state.jexp / hrs);
     refs.kph.textContent = `${number(state.kills / hrs)}/h (${number(state.kills)})`;
-    const damageSeconds = Math.max(1, (monitoredMs - state.damageStartMs) / 1000);
-    refs.dmg.textContent = number(state.dmgSum / damageSeconds);
     refs.total.textContent = number(state.dmgSum);
     refs.peak.textContent = number(state.maxDmg);
     refs.hits.textContent = number(state.hits);

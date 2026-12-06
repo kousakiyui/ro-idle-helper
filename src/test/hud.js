@@ -293,7 +293,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.16.1 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.18 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -310,8 +310,8 @@
           </div>
           <div id="roi-hud-metrics" data-view="${hudLayout.view}" data-columns="${hudLayout.columns}">
             ${metricKeys.map((key) => `<div class="ro-box" data-roi-metric="${key}" ${initialMetrics.includes(key) ? '' : 'hidden'}>
-              <small style="color:var(--roi-muted);font-size:11px;" ${key === 'dmg' ? 'title="本角色在監測期間的輸出 ÷ 未暫停秒數，包含待機時間"' : key === 'hitRate' ? 'title="只計已記錄起訖的交戰，從發現怪物到擊倒。搜尋與待機不計。"' : ''}>${hudMetricLabels[key]}</small>
-              <div id="u-${key}" style="font-size:14px;font-weight:700;color:${key === 'dmg' ? 'var(--roi-damage)' : 'var(--roi-info)'};margin-top:2px;">0</div>
+              <small style="color:var(--roi-muted);font-size:11px;" ${key === 'hitRate' ? 'title="只計已記錄起訖的交戰，從發現怪物到擊倒。搜尋與待機不計。"' : ''}>${hudMetricLabels[key]}</small>
+              <div id="u-${key}" style="font-size:14px;font-weight:700;color:var(--roi-info);margin-top:2px;">0</div>
             </div>`).join('')}
           </div>
           <div style="display:flex;gap:6px;">
@@ -364,7 +364,6 @@
           </fieldset>
           <fieldset class="ro-box"><legend>倉庫</legend>
             <label><input type="checkbox" data-ro-pref="whProtectPins"> 清倉排除自選（★）</label>
-            <label><input type="checkbox" data-ro-pref="whSaleReview"> 出售前清單核對</label>
             <label><input type="checkbox" data-ro-pref="whAutoEquipCard"> 自動保護卡片、精煉或有洞裝備</label>
             <label><input type="checkbox" id="c-price-lock"> 掛牌價自動保護</label>
             <label>保護門檻 <input type="number" id="c-price-threshold" min="1" max="1000000000000" step="1" value="${priceOptions.threshold}"> Zeny</label>
@@ -604,10 +603,6 @@
     for (const input of settings.querySelectorAll('[data-ro-pref]')) {
       input.onchange = () => {
         const key = input.dataset.roPref;
-        if (key === 'whSaleReview') {
-          setWarehouseSaleReview(input.checked);
-          return;
-        }
         state[key] = input.checked;
         savePrefs();
         if (key === 'itemHover' || key === 'marketHover') hideTooltip();
@@ -703,7 +698,7 @@
     };
     document.getElementById('b-reset').onclick = () => {
       combatHitMeter.reset();
-      state.accMs = 0; state.lastResumed = Date.now(); state.kills = 0; state.bexp = 0; state.jexp = 0; state.dmgSum = 0; state.hits = 0; state.maxDmg = 0; state.damageTaken = 0; state.damageStartMs = 0; state.pickupQty = 0; state.missed = 0;
+      state.accMs = 0; state.lastResumed = Date.now(); state.kills = 0; state.bexp = 0; state.jexp = 0; state.dmgSum = 0; state.hits = 0; state.maxDmg = 0; state.damageTaken = 0; state.pickupQty = 0; state.missed = 0;
       state.loot = Object.create(null); state.lootRev++; state.renderedLootRev = -1;
       if (state.activeCharId) state.initZenyMap[state.activeCharId] = state.curZeny;
       document.getElementById('u-llist').innerHTML = '尚無撿取紀錄...';
@@ -722,7 +717,6 @@
       bexp,
       jexp: document.getElementById('u-jexp'),
       kph: document.getElementById('u-kph'),
-      dmg: document.getElementById('u-dmg'),
       total: document.getElementById('u-total'),
       peak: document.getElementById('u-peak'),
       hits: document.getElementById('u-hits'),
@@ -772,8 +766,6 @@
     refs.bexp.textContent = number(state.bexp / hrs);
     refs.jexp.textContent = number(state.jexp / hrs);
     refs.kph.textContent = `${number(state.kills / hrs)}/h (${number(state.kills)})`;
-    const damageSeconds = Math.max(1, (monitoredMs - state.damageStartMs) / 1000);
-    refs.dmg.textContent = number(state.dmgSum / damageSeconds);
     refs.total.textContent = number(state.dmgSum);
     refs.peak.textContent = number(state.maxDmg);
     refs.hits.textContent = number(state.hits);
