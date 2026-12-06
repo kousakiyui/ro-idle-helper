@@ -22,6 +22,28 @@
     });
   }
 
+  let renderedOldPins = null;
+  function syncOldPins(pane) {
+    const details = pane.querySelector('#roi-old-pins');
+    const select = details.querySelector('select');
+    if (renderedOldPins?.details === details && renderedOldPins.pins === state.whPins &&
+        renderedOldPins.open === details.open) return;
+    renderedOldPins = { details, pins: state.whPins, open: details.open };
+    details.hidden = !Object.keys(state.whPins).length;
+    if (!details.open || details.hidden) {
+      select.replaceChildren();
+      return;
+    }
+    const selected = select.value;
+    select.replaceChildren(...Object.entries(state.whPins).map(([id, name]) => {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = name + ' (#' + id + ')';
+      return option;
+    }));
+    if (Object.hasOwn(state.whPins, selected)) select.value = selected;
+  }
+
   function syncHudSettings() {
     const pane = document.querySelector('#pane-cfg.active');
     if (!pane) return;
@@ -41,6 +63,7 @@
     }
     orderHudRows(metricSettings, rows.sort((a, b) =>
       (positions.get(a.dataset.roMetricSetting) ?? Infinity) - (positions.get(b.dataset.roMetricSetting) ?? Infinity)));
+    syncOldPins(pane);
     pane.querySelector('#c-price-lock').checked = priceOptions.enabled;
     const priceThreshold = pane.querySelector('#c-price-threshold');
     if (priceThreshold && priceThreshold !== document.activeElement && priceThreshold.value !== String(priceOptions.threshold)) {
@@ -148,16 +171,10 @@
       nav.xp-menubar[aria-label="主選單"],
       nav.xp-menubar[aria-label="主選單"] > .xp-menu-group { flex-wrap:wrap !important; min-width:0; max-width:100%; }
       nav.xp-menubar[aria-label="主選單"] .xp-menu-item { flex-shrink:0; white-space:nowrap; }
-      [data-roi-wh-custom-view] > ul > li:not([data-roi-wh-pinned]),
-      [data-roi-wh-custom-view] [data-roi-wh-native-bulk],
-      [data-roi-wh-custom-tabs] > input { display:none !important; }
-      [data-roi-wh-custom-tabs] > button:not([data-roi-wh-custom-tab])[aria-selected="true"] { background:var(--face-2) !important; font-weight:normal !important; }
-      [data-roi-wh-custom-tab][aria-selected="true"] { background:var(--tab-on,#d4d0c8); font-weight:bold; }
       @keyframes roi-stop-pulse { to { outline-offset:4px; outline-color:transparent; } }
       #ro-fab.roi-stop-alert { outline:3px solid var(--roi-danger); animation:roi-stop-pulse 1.2s ease-out infinite; }
       @media (prefers-reduced-motion:reduce) { #ro-fab.roi-stop-alert { animation:none; } }
-      [data-roi-wh-pin], [data-roi-wh-pin-search] { flex:none; inline-size:16px; padding:0; border:0; background:transparent; color:inherit; line-height:1; cursor:pointer; }
-      [data-roi-wh-pin][aria-pressed="true"] { color:var(--roi-warning); }
+      [data-roi-wh-pin-search] { flex:none; inline-size:16px; padding:0; border:0; background:transparent; color:inherit; line-height:1; cursor:pointer; }
       html:not([data-roi-money-off]) .roi-mc-text { color: var(--roi-mc) !important; font-weight: bold !important; font-variant-numeric: tabular-nums; }
       html:not([data-roi-money-off]):is(.night,[data-info-night]) .roi-mc-text { color: var(--roi-mn) !important; -webkit-text-fill-color: currentColor !important; }
       .roi-mkt-row:hover { background:var(--roi-info-soft) !important; }
@@ -290,7 +307,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.19 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.20 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -360,7 +377,12 @@
             </div>
           </fieldset>
           <fieldset class="ro-box"><legend>倉庫</legend>
-            <label><input type="checkbox" data-ro-pref="whProtectPins"> 清倉排除自選（★）</label>
+            <details id="roi-old-pins" hidden><summary>舊版倉庫自選</summary>
+              <p>展開遊戲內的物品詳情，按「☆ 收藏」即可加入官方 ★ 分頁。下列為舊助手的本機清單。</p>
+              <label><input type="checkbox" data-ro-pref="whProtectPins"> 清倉時保護這份舊清單</label>
+              <select aria-label="舊版自選物品"></select>
+              <button type="button" class="roi-btn" id="roi-remove-old-pin">從舊清單移除</button>
+            </details>
             <label><input type="checkbox" data-ro-pref="whAutoEquipCard"> 自動保護卡片、精煉或有洞裝備</label>
             <label><input type="checkbox" id="c-price-lock"> 掛牌價自動保護</label>
             <label>保護門檻 <input type="number" id="c-price-threshold" min="1" max="1000000000000" step="1" value="${priceOptions.threshold}"> Zeny</label>
@@ -618,6 +640,18 @@
         catch (error) { settingsStatus.textContent = error.message; }
         syncHudSettings();
       };
+    };
+    const oldPins = settings.querySelector('#roi-old-pins');
+    oldPins.ontoggle = () => syncOldPins(settings);
+    oldPins.querySelector('button').onclick = () => {
+      const id = oldPins.querySelector('select').value;
+      if (!Object.hasOwn(state.whPins, id) ||
+          !confirm('從助手舊清單移除「' + state.whPins[id] + '」？此物品將回到一般倉庫保護規則。')) return;
+      if (state.whMarks[id] === 'neutral') setWarehouseEntry('marks', id, null);
+      setWarehouseEntry('pins', id, null);
+      renderedOldPins = null;
+      syncOldPins(settings);
+      refreshWarehouse();
     };
     bindSetting('c-price-lock', (input) => savePriceOptions({ enabled: input.checked }));
     bindSetting('c-price-threshold', (input) => {

@@ -47,6 +47,7 @@
     listen('warehouse-helper-v1', data => {
       applyWarehouseData(mergeWarehouseChanges(data));
       refreshWarehouse();
+      syncHudSettings();
     }, validateWarehouse, true);
     listen('ro_custom_protect_words_v091', words => {
       state.customProtectWords = words;

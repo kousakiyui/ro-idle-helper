@@ -58,7 +58,7 @@
   function getLockReason(id, name, text) {
     if (state.whMarks[id] === 'lock') return '手動上鎖';
     // ★ 優先於手動解除（neutral）：開啟「清倉排除自選」時，有 ★ 一律保護。
-    if (isStarProtected(id)) return '自選保護（★）';
+    if (isStarProtected(id)) return '舊版自選保護';
     if (state.whMarks[id] === 'neutral') return '';
     if (state.whAutoLocks[id] && !instanceLockReasons.has(state.whAutoLocks[id])) return state.whAutoLocks[id];
     if (state.whAutoEquipCard) {
@@ -166,74 +166,6 @@
     return String(item.itemId);
   }
 
-  const warehouseCustomViews = new WeakMap();
-  const warehouseBulkLabel = /^(?:全選(?:目前顯示的)?|勾選這頁可以賣的\s*\(整疊\))$/;
-
-  function setWarehouseQuery(input, value) {
-    if (!input?.isConnected || input.value === value) return;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-  }
-
-  function syncWarehouseCustomView(field, list) {
-    // The category bar and the two inventory columns share the same native panel.
-    const tabs = field.parentElement?.parentElement?.querySelector(':scope > [role="tablist"][aria-label="物品分類"]');
-    if (!tabs || !list) return;
-    let view = warehouseCustomViews.get(tabs);
-    if (!view) {
-      const tab = document.createElement('button');
-      tab.type = 'button';
-      tab.className = 'xp-btn small';
-      tab.dataset.roiWhCustomTab = '';
-      tab.setAttribute('role', 'tab');
-      tab.setAttribute('aria-selected', 'false');
-      tab.textContent = '★ 自選';
-      view = { tab, active: false, selectingAll: false, query: '' };
-      warehouseCustomViews.set(tabs, view);
-      tabs.append(tab);
-
-      const search = () => tabs.querySelector('input[aria-label="搜尋背包與倉庫的物品"]');
-      tab.onclick = () => {
-        if (view.active) return;
-        const all = [...tabs.querySelectorAll('button[role="tab"]')].find((button) => clean(button.textContent) === '全部');
-        const input = search();
-        if (!all || all.disabled || !input) return;
-        view.query = input.value;
-        view.active = true;
-        view.selectingAll = true;
-        try { if (all.getAttribute('aria-selected') !== 'true') all.click(); }
-        finally { view.selectingAll = false; }
-        setWarehouseQuery(search(), '');
-        refreshWarehouse();
-      };
-      tabs.addEventListener('click', (event) => {
-        const target = event.target.closest('button[role="tab"]');
-        if (!target || target === tab || !view.active || view.selectingAll) return;
-        view.active = false;
-        setWarehouseQuery(search(), view.query);
-        refreshWarehouse();
-      });
-    }
-
-    tabs.toggleAttribute('data-roi-wh-custom-tabs', view.active);
-    if (field.hasAttribute('data-roi-wh-custom-view') !== view.active) {
-      field.toggleAttribute('data-roi-wh-custom-view', view.active);
-      list.scrollTop = 0;
-    }
-    view.tab.setAttribute('aria-selected', String(view.active));
-    for (const button of field.querySelectorAll('button')) {
-      if (warehouseBulkLabel.test(clean(button.textContent))) button.toggleAttribute('data-roi-wh-native-bulk', view.active);
-    }
-    let empty = field.querySelector('[data-roi-wh-custom-empty]');
-    if (view.active && !empty) {
-      empty = element('p', '目前沒有自選物品。可回到其他分類，點物品旁的 ☆ 加入。');
-      empty.dataset.roiWhCustomEmpty = '';
-      list.after(empty);
-    }
-    if (empty) empty.hidden = !view.active || Boolean(list.querySelector(':scope > [data-roi-wh-pinned]'));
-  }
-
   function warehouseTotal(field, action) {
     const buttons = [...field.querySelectorAll('button')].filter(b => b.closest('fieldset') === field);
     const counts = buttons.map(b => clean(b.textContent).match(/^(直接賣掉|取出|領出|存入)\s*(\d+)\s*項/))
@@ -278,17 +210,6 @@
         };
         const stSpan = document.createElement('span');
         stSpan.dataset.roWhStatus = ''; stSpan.style.color = 'var(--roi-warning)';
-        const pinsLabel = document.createElement('label');
-        const pinsSwitch = document.createElement('input');
-        pinsSwitch.type = 'checkbox';
-        pinsSwitch.dataset.roiProtectPins = '';
-        pinsSwitch.onchange = () => {
-          state.whProtectPins = pinsSwitch.checked;
-          savePrefs();
-          refreshWarehouse();
-          syncHudSettings();
-        };
-        pinsLabel.append(pinsSwitch, ' 清倉排除自選（★）');
         bar.append(
           mkBtn('💰 勾選本頁未鎖定項目 (上限100)', async () => {
             const lis = [...f.querySelectorAll('li')].filter(visible);
@@ -304,13 +225,11 @@
           }, 'roi-btn-warn'),
           mkBtn('🔒 本頁全鎖', () => bulkWhLock(f, true)),
           mkBtn('🔓 本頁全解', () => bulkWhLock(f, false)),
-          pinsLabel,
           stSpan
         );
         f.insertBefore(bar, [...f.children].find((c) => c.tagName === 'UL') || null);
       }
 
-      bar.querySelector('[data-roi-protect-pins]').checked = state.whProtectPins;
       const list = f.querySelector(':scope > ul');
       if (!list) continue;
       for (const li of list.children) {
@@ -319,42 +238,16 @@
         const id = warehouseItemId(li);
         if (!id) continue;
         const name = clean(nameBtn.textContent), txt = clean(li.textContent);
-        const pinned = Object.hasOwn(state.whPins, id);
         if (rescanCustom && !String(state.whAutoLocks[id] || '').startsWith('已載入攤位普通同規格掛牌') && state.whMarks[id] !== 'lock') setWarehouseEntry('autoLocks', id, null);
         if (instanceLockReasons.has(state.whAutoLocks[id])) { setWarehouseEntry('autoLocks', id, null); }
         const reason = getLockReason(id, name, txt);
-        if (reason && reason !== '自選保護（★）' && !instanceLockReasons.has(reason) && !state.whMarks[id] && !state.whAutoLocks[id]) { setWarehouseEntry('autoLocks', id, reason); }
+        if (reason && reason !== '舊版自選保護' && !instanceLockReasons.has(reason) && !state.whMarks[id] && !state.whAutoLocks[id]) { setWarehouseEntry('autoLocks', id, reason); }
         const saleChecked = reason && cb.checked && clean(cb.getAttribute('aria-label')).startsWith('賣掉 ');
-        const signature = text => JSON.stringify([id, name, text, reason, pinned]);
+        const signature = text => JSON.stringify([id, name, text, reason]);
         if (!saleChecked && warehouseRowSignatures.get(li) === signature(txt) &&
-            li.hasAttribute('data-roi-wh-pinned') === pinned &&
             (li.dataset.roiWhLocked !== undefined) === Boolean(reason) &&
-            li.querySelector('[data-roi-wh-pin]') && li.querySelector('[data-roi-wh-pin-search]') &&
+            li.querySelector('[data-roi-wh-pin-search]') &&
             li.querySelector('[data-ro-lock]')) continue;
-        li.toggleAttribute('data-roi-wh-pinned', pinned);
-        let pin = li.querySelector('[data-roi-wh-pin]');
-        if (!pin) {
-          pin = document.createElement('button');
-          pin.type = 'button';
-          pin.dataset.roiWhPin = '';
-          pin.onclick = (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            const itemId = warehouseItemId(li);
-            if (!itemId) return;
-            // 加入或移除 ★ 都清除該物品的 neutral：★ 與手動解除不並存；移除 ★ 後回到一般自動保護規則。
-            if (state.whMarks[itemId] === 'neutral') setWarehouseEntry('marks', itemId, null);
-            if (Object.hasOwn(state.whPins, itemId)) setWarehouseEntry('pins', itemId, null);
-            else if (Object.keys(state.whPins).length < 5000) {
-              const label = clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent)
-                .replace(/^\+\s*\d+\s*/, '').replace(/\s*\[\d+\].*$/, '').trim();
-              if (!label || label.length > 160) return;
-              setWarehouseEntry('pins', itemId, label);
-            }
-            refreshWarehouse();
-          };
-          li.insertBefore(pin, cb.nextSibling);
-        }
         if (!li.querySelector('[data-roi-wh-pin-search]')) {
           const search = document.createElement('button');
           search.type = 'button';
@@ -380,13 +273,8 @@
               }
             } finally { whSearchBusy = false; }
           };
-          pin.after(search);
+          cb.after(search);
         }
-        const icon = pinned ? '★' : '☆';
-        if (pin.textContent !== icon) pin.textContent = icon;
-        pin.title = pinned ? '移出自選' : '加入自選';
-        pin.setAttribute('aria-label', pin.title + '：' + name);
-        pin.setAttribute('aria-pressed', String(pinned));
         ITEM_NAME_CACHE.set(Number(id), name.replace(/^\+\d+\s*/, ''));
         const locked = Boolean(reason);
         if (saleChecked) cb.click();
@@ -403,7 +291,7 @@
             const nowLocked = Boolean(getLockReason(id, clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent), clean(li.textContent)));
             if (nowLocked && state.whMarks[id] !== 'lock' && isStarProtected(id)) {
               const status = li.closest('fieldset')?.querySelector('[data-ro-wh-status]');
-              if (status) status.textContent = '★ 自選物品一律保護，請先取消 ★ 再解鎖';
+              if (status) status.textContent = '這項物品受舊版自選保護。可到助手設定的「舊版倉庫自選」移除。';
               return;
             }
             setWarehouseEntry('marks', id, nowLocked ? (isStarProtected(id) ? null : 'neutral') : 'lock');
@@ -416,23 +304,22 @@
         lBtn.dataset.roiWhBadge = locked ? 'lock' : 'unlock';
         const lbl = locked ? '🔒 已鎖' : '🔓';
         if (lBtn.textContent !== lbl) lBtn.textContent = lbl;
-        lBtn.title = locked ? `${name} (#${id})｜${reason}\n${reason === '自選保護（★）' ? '請先取消 ★ 再解鎖' : '點擊解鎖'}` : `點擊鎖定 ${name}`;
+        lBtn.title = locked ? `${name} (#${id})｜${reason}\n${reason === '舊版自選保護' ? '請至助手設定移除舊版自選' : '點擊解鎖'}` : `點擊鎖定 ${name}`;
         warehouseRowSignatures.set(li, signature(clean(li.textContent)));
       }
-      syncWarehouseCustomView(f, list);
     }
   }
 
   function bulkWhLock(f, lock) {
     const visibleIds = [...new Set([...f.querySelectorAll('li')].filter(visible).map((li) => warehouseItemId(li)).filter(Boolean))];
-    // 本頁全解略過 ★ 自選物品（★ 一律保護）；全鎖照常包含。
+    // 本頁全解略過舊版自選物品（★ 一律保護）；全鎖照常包含。
     const ids = lock ? visibleIds : visibleIds.filter((id) => !isStarProtected(id));
     const skippedStars = visibleIds.length - ids.length;
     const status = f.querySelector('[data-ro-wh-status]');
-    if (!ids.length) { if (status && skippedStars) status.textContent = `本頁只有 ★ 自選物品，已略過 ${skippedStars} 種`; return; }
-    if (!confirm(`確定將目前可見的 ${ids.length} 種物品全部${lock ? '上鎖' : '解鎖'}？${skippedStars ? `（略過 ${skippedStars} 種 ★ 自選物品）` : ''}`)) return;
+    if (!ids.length) { if (status && skippedStars) status.textContent = `本頁只有舊版自選物品，已略過 ${skippedStars} 種`; return; }
+    if (!confirm(`確定將目前可見的 ${ids.length} 種物品全部${lock ? '上鎖' : '解鎖'}？${skippedStars ? `（略過 ${skippedStars} 種舊版自選物品）` : ''}`)) return;
     ids.forEach((id) => { setWarehouseEntry('marks', id, lock ? 'lock' : 'neutral'); if (!lock) setWarehouseEntry('autoLocks', id, null); });
-    if (status && skippedStars) status.textContent = `已略過 ${skippedStars} 種 ★ 自選物品`;
+    if (status && skippedStars) status.textContent = `已略過 ${skippedStars} 種舊版自選物品`;
     refreshWarehouse();
   }
 
@@ -448,21 +335,6 @@
     const btn = e.target.closest('button');
     if (btn) {
       const cap = clean(btn.textContent);
-      if (f.hasAttribute('data-roi-wh-custom-view')) {
-        const action = cap.match(/^(直接賣掉|取出|領出)\s*\d+\s*項/)?.[1];
-        const selected = [...f.querySelectorAll(':scope > ul > li input[type="checkbox"]:checked')];
-        const hiddenSelection = action && (selected.length !== warehouseTotal(f, action) ||
-          selected.some((input) => !input.closest('li')?.hasAttribute('data-roi-wh-pinned')));
-        if (warehouseBulkLabel.test(cap) || hiddenSelection) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          const status = f.querySelector('[data-ro-wh-status]');
-          if (status) status.textContent = hiddenSelection
-            ? '還有自選以外的物品已勾選。請先全部取消，或切回原分類確認。'
-            : '請用上方按鈕勾選自選分頁顯示的物品。';
-          return;
-        }
-      }
       if (/^勾選這頁可以賣的/.test(cap)) {
         refreshWarehouse();
         requestAnimationFrame(() => requestAnimationFrame(() => refreshWarehouse()));
