@@ -7,4 +7,4 @@
 - **查價與精煉**：跨城查價，並在背包使用批次精煉。
 - **全隊換圖**：選好地圖後，讓同帳號的可移動隊員換圖並重新開始掛機。
 
-[遊戲官網](https://ro-idle.app/) · [安裝腳本](https://greasyfork.org/scripts/604952) · [更新紀錄](GREASYFORK.md)
+[遊戲官網](https://ro-idle.app/) · [安裝腳本](https://greasyfork.org/scripts/604952) · [更新紀錄](CHANGELOG.md)
