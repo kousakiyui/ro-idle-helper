@@ -257,12 +257,33 @@ async function runSkillScenario(outcome) {
   assert.deepEqual(commands, ['refine']);
 }
 
+async function verifySmithQueue() {
+  const s = structuredClone(snap), calls = [], messages = [];
+  s.inventory[0].qty = 20;
+  s.inventory.push({uid:'A',itemId:10,qty:1},{uid:'B',itemId:10,qty:1},{uid:2,itemId:2,qty:20});
+  const view = () => ({ characterId:1, snapshot:structuredClone(s), commandRevision:calls.length });
+  ctx.partyApiJson = async () => view();
+  ctx.partyCommand = async (_, cmd) => {
+    calls.push(cmd.uid);
+    const item = s.inventory.find(x => x.uid === cmd.uid);
+    const ore = ctx.refineSteps(pack, item.itemId)[item.refine || 0].material;
+    s.inventory.find(x => x.itemId === ore).qty--;
+    if (cmd.uid === 'A') s.inventory = s.inventory.filter(x => x !== item);
+    else item.refine = (item.refine || 0) + 1;
+    return {view:view()};
+  };
+  await ctx.supplyRun({s,host:{isConnected:true}}, {skill:true,uids:['A','B'],target:2,repeat:true,keepGoing:true}, msg => messages.push(msg));
+  assert.deepEqual(calls,['A','B','B']);
+  assert.match(messages.at(-1), /成功 2、損壞 1、達標 1/);
+}
+
 (async () => {
   for (const mode of ['warehouse_merge', 'cap_continue', 'conflict', 'multi_spec', 'cap_stop_hidden', 'backpack_partial_weight']) {
     await runBatchScenario(mode);
   }
   assert.match(ctx.supplyDiagnose(pack, { fees: { town: 1 }, items: [] }, ownedSingle, 10, 0, 1, 2, true, 'backpack', {}), /缺少「濃縮礦」/);
   assert.match(ctx.supplyDiagnose(pack, storage, { ...ownedSingle, weight: 89.5 }, 10, 0, 1, 2, true, 'backpack', {}), /負重已達 90%/);
+  await verifySmithQueue();
   for (const outcome of ['ok', 'unknown', 'break', 'hidden']) {
     await runSkillScenario(outcome);
   }

@@ -234,14 +234,15 @@
       #pane-cfg label > input { margin:0 3px 0 0; accent-color:var(--roi-info); }
       #pane-cfg input[type="number"], #pane-cfg select, #pane-lot select { color:var(--roi-text); background:var(--roi-inset); border:1px solid var(--roi-edge); border-radius:5px; padding:2px 6px; font:inherit; font-size:11.5px; }
       #pane-cfg input[type="number"] { width:7em; }
-      [data-roi-supply] { background:var(--roi-surface); border:1px solid var(--roi-edge); border-radius:var(--roi-radius-sm); margin-bottom:8px; color:var(--roi-text); font-size:12px; color-scheme:var(--roi-scheme); overflow:hidden; }
+      [data-roi-supply] { background:var(--roi-surface); border:1px solid var(--roi-edge); border-radius:var(--roi-radius-sm); margin-bottom:8px; color:var(--roi-text); font-size:12px; color-scheme:var(--roi-scheme); min-height:0; overflow:auto; }
       [data-roi-supply] [hidden], [data-roi-refine-progress][hidden] { display:none !important; }
       [data-roi-supply] > summary { display:flex; align-items:center; gap:6px; padding:7px 10px; background:var(--roi-title); color:var(--roi-title-text); font-weight:700; font-size:12.5px; cursor:pointer; user-select:none; list-style:none; }
       [data-roi-supply] > summary::-webkit-details-marker { display:none; }
       [data-roi-supply] > summary::before { content:'▸'; display:inline-block; font-size:11px; color:var(--roi-muted); transition:transform .15s ease; }
-      [data-roi-supply][open] > summary { border-bottom:1px solid var(--roi-edge); }
+      [data-roi-supply][open] { max-height:min(554px,60vh); max-height:min(554px,60dvh); scrollbar-gutter:stable; }
+      [data-roi-supply][open] > summary { position:sticky; top:0; z-index:1; border-bottom:1px solid var(--roi-edge); }
       [data-roi-supply][open] > summary::before { transform:rotate(90deg); }
-      .roi-rf-body { display:flex; flex-direction:column; gap:8px; padding:9px 10px; box-sizing:border-box; max-height:min(520px,55vh); max-height:min(520px,55dvh); overflow-y:auto; scrollbar-gutter:stable; touch-action:pan-y; }
+      .roi-rf-body { display:flex; flex-direction:column; gap:8px; padding:9px 10px; box-sizing:border-box; }
       .roi-rf-body > * { flex-shrink:0; }
       .roi-rf-section { background:var(--roi-panel); border:1px solid var(--roi-edge-soft); border-radius:var(--roi-radius-sm); padding:8px 10px; display:flex; flex-direction:column; gap:7px; }
       .roi-rf-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; padding-bottom:5px; border-bottom:1px solid var(--roi-edge-soft); }
@@ -293,7 +294,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.17.1 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.18.1 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">

@@ -233,6 +233,7 @@
         sgoal.max=String(skill);
         if(+sgoal.value>skill) sgoal.value=String(skill);
         const list=get('list');list.replaceChildren();
+        const weaponUids=new Map();
         for(const x of items) {
           const label=document.createElement('label'), cb=document.createElement('input');
           const lv=document.createElement('span'), name=document.createElement('span');
@@ -240,6 +241,7 @@
           label.className='roi-rf-weapon-item';
           label.title='+'+(x.refine||0)+' '+itemName;
           cb.type='checkbox';cb.value=x.uid;cb.checked=x.uid===uid;
+          weaponUids.set(cb,x.uid);
           cb.dataset.spec=JSON.stringify([x.itemId,x.refine||0,x.cards||[],x.forged??null,!!x.bound]);
           cb.onclick=e=>{
             if(e.ctrlKey||e.metaKey)for(const other of list.querySelectorAll('input'))if(other.dataset.spec===cb.dataset.spec)other.checked=cb.checked;
@@ -252,7 +254,7 @@
         syncSmithControls();
         get('forge').onclick=invoke(async()=>{
           const smode=get('mode').value, target=smode==='target'?+get('sgoal').value:skill;
-          const uids=smode==='single'?[uid]:[...list.querySelectorAll('input:checked')].map(el=>+el.value);
+          const uids=smode==='single'?[uid]:[...list.querySelectorAll('input:checked')].map(el=>weaponUids.get(el));
           if(!uids.length || !Number.isInteger(target)||target<1||target>skill)throw Error('請確認武器與技能可達目標');
           await beginSupplyRun(readBackpackContext(true),{skill:true,background:background.checked,uids,target,repeat:smode==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
         });
