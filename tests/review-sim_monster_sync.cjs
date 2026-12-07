@@ -142,6 +142,20 @@ try {
     assert.equal(changes.length, 4);
     assert.deepEqual(props.draft.monsterRules.map((rule) => rule.monsterId), [30, 10, 40, 50, 80]);
   });
+  check('同圖手動補齊只新增缺項、重按不重寫，自動模式保持原選擇', () => {
+    for (const value of ['off', 'replace']) {
+      choose(value);
+      props.draft.monsterRules = [original[0], original[1]];
+      const count = changes.length;
+      const button = [...document.querySelectorAll('button')].find(b => b.textContent === '立即補齊本圖怪物');
+      button.click();
+      button.click();
+      assert.equal(changes.length, count + 1);
+      assert.deepEqual(props.draft.monsterRules, [original[0], original[1], { monsterId: 80, action: 'attack' }]);
+      assert.equal(settings.get('roi-monster-auto-map-v1:3'), value);
+      assert.equal(mode().value, value);
+    }
+  });
   check('八種批次按鈕獨立套用動作與逃生，保留順序及其他條件', () => {
     const toolbar = document.querySelector('[data-roi-mon-modes]');
     assert.equal(document.querySelectorAll('[data-roi-mon-modes]').length, 1);

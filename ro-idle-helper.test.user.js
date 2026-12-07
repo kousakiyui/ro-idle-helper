@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.5.16.1
+// @version      3.5.17.1
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及 Ctrl／⌘ 快選。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -3015,6 +3015,9 @@
     }
     const label = element('label', '同步本圖怪物 ');
     label.append(select);
+    const addNow = element('button', '立即補齊本圖怪物');
+    addNow.type = 'button';
+    addNow.className = 'xp-btn small';
     const status = element('span');
     status.dataset.roiMonStatus = '';
     status.setAttribute('role', 'status');
@@ -3031,30 +3034,34 @@
       return positiveId(context?.characterId) || snapshotCharacterId(context?.snap);
     };
     let boundId = null, mode = 'off', lastMap = null;
-    const sync = (node) => {
-      if (!node || mode === 'off' || document.hidden) return;
+    const sync = (node, manual = false) => {
+      if (!node || (!manual && mode === 'off') || document.hidden) return;
       const props = readOpenKoreSection(openKore, '怪物控制', isMonsterDraft) ||
         getCommittedProps(node, isMonsterDraft);
       const map = props?.draft.lockMap;
-      if (!map || map === lastMap) return;
+      if (!map) {
+        if (manual) status.textContent = '無法確認目標地圖，草稿未變更';
+        return;
+      }
+      if (!manual && map === lastMap) return;
       const raw = props.mapMonsters;
       const ids = Array.isArray(raw) && raw.map((entry) => positiveId(entry?.id ?? entry?.monsterId ?? entry));
       if (!ids || ids.includes(null)) {
         if (status.textContent !== '無法確認本圖怪物清單，草稿未變更') status.textContent = '無法確認本圖怪物清單，草稿未變更';
         return;
       }
-      const { message, patch } = buildMonsterSyncPatch(props.draft, [...new Set(ids)], mode);
+      const { message, patch } = buildMonsterSyncPatch(props.draft, [...new Set(ids)], manual ? 'add' : mode);
       if (patch) props.update(patch);
-      lastMap = map;
+      if (!manual) lastMap = map;
       status.textContent = message;
       return patch ? 'updated' : undefined;
     };
     const tick = (host) => {
-      if (host && label.parentElement !== host) host.prepend(label, status);
+      if (host && label.parentElement !== host) host.prepend(label, addNow, status);
       try {
         const node = target();
         const id = readActor(node);
-        select.disabled = id === null;
+        select.disabled = addNow.disabled = id === null;
         if (id !== boundId) {
           boundId = id;
           mode = id === null ? 'off' : readValidatedSetting(settingKey(id), validateMode, 'off');
@@ -3066,6 +3073,16 @@
         return sync(node);
       } catch (error) {
         if (!(error instanceof FiberTraversalTimeout)) log('monster', error);
+      }
+    };
+    addNow.onclick = () => {
+      try {
+        const node = target();
+        const id = readActor(node);
+        if (id === null || id !== boundId) { tick(); return; }
+        sync(node, true);
+      } catch (error) {
+        status.textContent = error.message;
       }
     };
     select.onchange = () => {
@@ -5617,7 +5634,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.16.1 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.17.1 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
