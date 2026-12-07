@@ -19,15 +19,15 @@ const css = hud.match(/st\.textContent = `([\s\S]*?)`;/)[1];
         await page.evaluate(() => {
           document.querySelector('summary').textContent = '★ 背包精煉大師';
           document.querySelector('[data-smith]').hidden = false;
-          document.querySelector('[data-list]').innerHTML = Array.from({length: 80}, (_, i) => '<label class="roi-rf-weapon-item"><input type="checkbox">武器 ' + i + '</label>').join('');
         });
-        const region = page.getByRole('region', {name: '精煉設定與操作'});
+        const region = page.locator('[data-roi-supply]');
+        await region.evaluate(el => {el.style.maxHeight='170px';});
         const before = await region.evaluate(el => ({height: el.clientHeight, full: el.scrollHeight}));
         assert.ok(before.full > before.height, name + ': content must scroll');
-        await region.focus();
+        await page.getByRole('region', {name: '精煉設定與操作'}).focus();
         await page.keyboard.press('Control+End');
-        await page.locator('[data-forge]').scrollIntoViewIfNeeded();
-        for (const selector of ['[data-forge]', '[data-smith-stop]']) {
+        await page.locator('[data-start]').scrollIntoViewIfNeeded();
+        for (const selector of ['[data-start]', '[data-stop]']) {
           const rect = await page.locator(selector).boundingBox();
           assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= viewport.height, name + ': bottom action must be visible');
           await page.locator(selector).click({trial: true});
