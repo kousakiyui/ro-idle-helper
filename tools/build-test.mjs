@@ -25,6 +25,8 @@ const sourceFiles = [
   'party-move.js',
   'router.js',
   'mvp.js',
+  'items/mail.js',
+  'items/menu.js',
   '99-boot.js',
 ];
 const sourceRoot = new URL('../src/test/', import.meta.url);

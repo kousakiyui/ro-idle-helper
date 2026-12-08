@@ -1,0 +1,67 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {JSDOM}=require('jsdom');
+const source=fs.readFileSync(process.argv[2],'utf8');
+const units=['mail','menu'].map(name=>fs.readFileSync(require('node:path').join(__dirname,'../src/test/items',name+'.js'),'utf8'));
+units.forEach(unit=>assert.ok(source.includes(unit.trim())));
+async function run(scenario){
+  const w=new JSDOM('<main><fieldset><legend>倉庫</legend><ul></ul></fieldset><input id="edit"></main>',{runScripts:'outside-only',url:'https://ro-idle.app'}).window;
+  const d=w.document, storage={fees:{town:5},items:[{sid:1,itemId:20,refine:2,qty:2},{sid:2,itemId:20,refine:4,qty:1}]};
+  const snap={mapId:'town',inventory:[{uid:9,itemId:20,refine:2,qty:4}],equipment:{},weight:1,derived:{weightMax:100},character:{zeny:1000}};
+  let rev=0;const calls=[], mem=new Map(), view=()=>structuredClone({characterId:1,commandRevision:rev,snapshot:snap});
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  w.HTMLDialogElement.prototype.close=function(){this.open=false;this.onclose();};
+  Object.defineProperty(d,'hidden',{value:false});
+  Object.assign(w,{visible:el=>!!el?.isConnected && !el.hidden,clean:v=>String(v||'').trim(),positiveId:v=>Number.isSafeInteger(+v)&&+v>0?+v:null,
+    getReactFiber:el=>({key:el?.dataset.sid}),warehouseItemId:r=>r.dataset.id,warehouseFavoriteRow:()=>null,
+    getLockReason:()=>'',hasWarehouseGuard:()=>true,warehouseTotal:(_,act)=>act==='取出'?(scenario==='hidden'?3:2):null,
+    isPlainRecord:v=>!!v&&typeof v==='object'&&!Array.isArray(v),element:(tag,text)=>{let el=d.createElement(tag);el.textContent=text||'';return el;},
+    findTownSearchUI:()=>null,ITEM_NAME_CACHE:new Map(),refineSpecKey:x=>String(x.itemId),state:{activeCharId:1,chars:[{id:1,name:'自己'}]},
+    refineIdentityEpoch:1,hasActiveOperation:()=>false,GM_getValue:(k,v)=>mem.get(k)??v,GM_setValue:(k,v)=>mem.set(k,v),
+    loadLootPack:async()=>({items:new Map([[20,{weight:1}]])}),confirm:()=>scenario!=='cancel',alert:()=>{},
+    partyApiJson:async p=>p.endsWith('/mail')?{fee:2,maxItems:1}:p.endsWith('item-guard')?{guard:{}}:p.endsWith('/storage')?{storage}:view(),
+    partyCommand:async(_,cmd)=>{
+      calls.push(cmd);
+      if(cmd.type==='storageWithdraw'){
+        const {sid,qty}=cmd.items[0];
+        const it=storage.items.find(i=>i.sid===sid);
+        let x=snap.inventory.find(i=>i.refine===it.refine);
+        if(!x)snap.inventory.push(x={uid:10,itemId:20,refine:it.refine,qty:0});
+        x.qty+=qty;it.qty-=qty;rev++;
+        if(scenario==='switch')w.refineIdentityEpoch++;
+        return {view:view()};
+      }
+      if(scenario==='timeout'||(scenario==='partial' && calls.length===4))throw Error('逾時');
+      snap.inventory.find(i=>i.uid===cmd.items[0].uid).qty-=cmd.items[0].qty;
+      rev++;return {ok:true};
+    }});
+  for(const it of storage.items)d.querySelector('ul').insertAdjacentHTML('beforeend','<li data-id="20" data-sid="'+it.sid+'"><button aria-label="武器 的物品資訊">武器</button><input type="checkbox" checked><input type="number" value="1"></li>');
+  if(scenario==='modern'){
+    const main=d.querySelector('main');const grid=d.createElement('div');grid.setAttribute('role','group');grid.setAttribute('aria-label','倉庫');main.prepend(grid);
+    for(const it of storage.items){const tile=d.createElement('div');tile.dataset.sid=it.sid;tile.dataset.id=it.itemId;
+      tile.innerHTML='<button aria-label="武器 的物品資訊">ⓘ</button>';grid.append(tile);}
+    w.getCommittedProps=()=>({label:'倉庫',rows:storage.items,picked:{1:1,2:1}});
+    w.warehouseFavoriteRow=el=>({sid:+el.parentElement.dataset.sid,id:20});
+  }
+  try{
+    w.eval(units.join('\n')+';window.mailTest=showWarehouseMail;');
+    const clickRight=el=>el.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+    assert.equal(clickRight(d.querySelector('#edit')),true);
+    assert.equal(clickRight(d.querySelector(scenario==='modern'?'[role=group] button':'li button')),false);
+    const menu=d.querySelector('[role=menu]');assert.match(menu.textContent,/寄送已勾選的 2 項/);
+    d.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(menu.isConnected,false);
+    if(scenario==='hidden'){await assert.rejects(w.mailTest(d.querySelector('li'),true));return;}
+    await w.mailTest(d.querySelector(scenario==='modern'?'[role=group] > div':'li'),scenario!=='single');
+    const dialog=d.querySelector('dialog');
+    dialog.querySelector('input').value='好友';
+    await [...dialog.querySelectorAll('button')].find(b=>b.textContent==='核對並寄送').onclick();
+    if(scenario==='cancel'){assert.equal(calls.length,0);return;}
+    if(scenario==='switch'){assert.equal(calls.length,1);return;}
+    if(scenario==='partial')assert.match(dialog.textContent,/已寄 1 封.*核對寄件匣/);
+    const sent=calls.filter(c=>c.type==='mailSend');
+    assert.deepEqual(JSON.parse(JSON.stringify(sent[0].items)),[{uid:9,qty:1}]);
+    if(scenario==='timeout'||scenario==='single')assert.equal(calls.length,2);
+    else {assert.equal(calls.length,4);assert.deepEqual(JSON.parse(JSON.stringify(sent[1].items)),[{uid:10,qty:1}]);}
+  }finally{w.close();}
+}
+(async()=>{for(const s of ['single','batch','hidden','switch','cancel','timeout','partial','modern'])await run(s);console.log('PASS 右鍵範圍、單件與批量分封、異規格、合併堆疊、取消、隱藏勾選、切角與不明結果不重送');})().catch(e=>{console.error(e);process.exitCode=1;});
