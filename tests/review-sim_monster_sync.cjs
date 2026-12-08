@@ -40,6 +40,7 @@ const env = {
     const shelf = { children: [{ props: { title: '怪物控制', children: { props } } }] };
     return [props, shelf, editor].find(match) || null;
   },
+  getReactFiber: el => el.testFiber,
   positiveId,
   snapshotCharacterId: (snapshot) => positiveId(snapshot?.character?.id),
   plainObject: (value) => !!value && typeof value === 'object',
@@ -72,6 +73,31 @@ try {
     assert.deepEqual([...mode().options].map((option) => option.value), ['off', 'add', 'replace']);
     assert.ok(!document.querySelector('[data-roi-mon-auto]'));
     assert.equal(changes.length, 0);
+  });
+  check('關閉同步時會依設定地圖標示名稱，保留個別控制與草稿', () => {
+    const table = document.createElement('table');
+    table.className = 'mc-table';
+    table.innerHTML = '<tbody>' + [10, 30].map(() => '<tr><td class="mc-name">同名怪 Lv10</td><td><select><option>優先打</option></select></td></tr>').join('') + '</tbody>';
+    host.prepend(table);
+    const [first, second] = table.rows;
+    first.testFiber = { key: '10' }; second.testFiber = { key: '30' };
+    const individual = first.querySelector('select');
+    const marked = row => row.cells[0].hasAttribute('data-roi-local-monster');
+    const previous = props.mapMonsters;
+    mount();
+    assert.ok(marked(first) && !marked(second));
+    table.tBodies[0].prepend(second);
+    props.mapMonsters = [{ monsterId: 30 }];
+    mount();
+    assert.ok(!marked(first) && marked(second));
+    props.mapMonsters = undefined;
+    mount();
+    assert.ok(!marked(first) && !marked(second));
+    assert.equal(first.querySelector('select'), individual);
+    assert.equal(individual.value, '優先打');
+    assert.equal(changes.length, 0);
+    props.mapMonsters = previous;
+    table.remove();
   });
   check('新增模式只追加缺少的本圖怪物，保留異圖、條件和舊版規則', () => {
     choose('add');
@@ -141,6 +167,20 @@ try {
     assert.equal(mode().value, 'add');
     assert.equal(changes.length, 4);
     assert.deepEqual(props.draft.monsterRules.map((rule) => rule.monsterId), [30, 10, 40, 50, 80]);
+  });
+  check('同圖手動補齊只新增缺項、重按不重寫，自動模式保持原選擇', () => {
+    for (const value of ['off', 'replace']) {
+      choose(value);
+      props.draft.monsterRules = [original[0], original[1]];
+      const count = changes.length;
+      const button = [...document.querySelectorAll('button')].find(b => b.textContent === '立即補齊本圖怪物');
+      button.click();
+      button.click();
+      assert.equal(changes.length, count + 1);
+      assert.deepEqual(props.draft.monsterRules, [original[0], original[1], { monsterId: 80, action: 'attack' }]);
+      assert.equal(settings.get('roi-monster-auto-map-v1:3'), value);
+      assert.equal(mode().value, value);
+    }
   });
   check('八種批次按鈕獨立套用動作與逃生，保留順序及其他條件', () => {
     const toolbar = document.querySelector('[data-roi-mon-modes]');

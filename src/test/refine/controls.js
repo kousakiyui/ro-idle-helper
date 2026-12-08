@@ -38,32 +38,14 @@
               '<label class="roi-rf-chip"><input type="checkbox" data-cards>包含插卡</label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-forged>包含鍛造</label>' +
             '</div>' +
-            '<div class="roi-rf-actions">' +
-              '<button type="button" class="roi-btn roi-btn-primary roi-rf-btn" data-start>領料並精煉</button>' +
-              '<button type="button" class="roi-btn roi-btn-danger roi-rf-btn" data-stop>停止</button>' +
-            '</div>' +
-          '</section>' +
-          '<section class="roi-rf-section" data-smith hidden>' +
-            '<div class="roi-rf-head">' +
-              '<span class="roi-rf-title">🔨 神工匠武器精練</span>' +
-              '<div class="roi-rf-head-meta">' +
-                '<span class="roi-rf-badge" data-smith-count></span>' +
-                '<span>Ctrl+點擊同規格全選</span>' +
-                '<button type="button" class="roi-btn roi-rf-btn" data-smith-close aria-label="收合神工匠精練">收合</button>' +
-              '</div>' +
-            '</div>' +
-            '<div class="roi-rf-row">' +
+            '<div class="roi-rf-row" data-smith hidden>' +
               '<label class="roi-rf-field"><span class="roi-rf-lbl">模式</span><select aria-label="技能模式" data-mode><option value="target">平均輪流衝目標</option><option value="round">所選各精煉 1 次即停</option><option value="single">單件 +1（僅一次）</option></select></label>' +
-              '<label class="roi-rf-field"><span class="roi-rf-lbl">目標</span>+<input type="number" data-sgoal min="1" max="10" value="7"></label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-restock checked>背景補料</label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-continue checked>失敗繼續下一件</label>' +
             '</div>' +
-            '<div class="roi-rf-weapon-list" data-list></div>' +
             '<div class="roi-rf-actions">' +
-              '<button type="button" class="roi-btn roi-btn-primary roi-rf-btn" data-forge>開始技能精練</button>' +
-              '<button type="button" class="roi-btn roi-btn-danger roi-rf-btn" data-smith-stop>停止</button>' +
-              '<button type="button" class="roi-btn roi-rf-btn" data-smith-all>全選</button>' +
-              '<button type="button" class="roi-btn roi-rf-btn" data-smith-clear>清除</button>' +
+              '<button type="button" class="roi-btn roi-btn-primary roi-rf-btn" data-start>領料並精煉</button>' +
+              '<button type="button" class="roi-btn roi-btn-danger roi-rf-btn" data-stop>停止</button>' +
             '</div>' +
           '</section>' +
           '<div class="roi-rf-status" role="status"></div>' +
@@ -88,23 +70,25 @@
       mode.value = preferences.mode;
       const background = get('roi-refine-background');
       background.checked = preferences.background;
+      let currentMode = mode.value, hammerUid = null;
       const savePreferences=()=>{
         if (panel.dataset.actor !== String(state.activeCharId)) return;
         if (supplySession) {
-          mode.value=preferences.mode;
+          mode.value=currentMode;
           background.checked=preferences.background;
           status('精煉進行中，請先停止再變更執行方式');
           return;
         }
         try {
-          saveRefinePreferences(state.activeCharId,{mode:mode.value,background:background.checked});
-          preferences.mode=mode.value;preferences.background=background.checked;
+          const nativeMode = mode.value==='smith' ? preferences.mode : mode.value;
+          saveRefinePreferences(state.activeCharId,{mode:nativeMode,background:background.checked});
+          preferences.mode=nativeMode;preferences.background=background.checked;
         } catch(error) {
-          mode.value=preferences.mode;background.checked=preferences.background;
+          mode.value=currentMode;background.checked=preferences.background;
           status('偏好儲存失敗 · '+error.message);
         }
       };
-      mode.onchange=savePreferences;background.onchange=savePreferences;
+      background.onchange=savePreferences;
       const source = get('source');
       const search = get('search');
       const icon = panel.querySelector('.roi-rf-icon');
@@ -146,7 +130,7 @@
         if (!refinePack) return;
         const filters = readFilters();
         availableIds = [...new Set(loadedItems.filter(x => refineFilterMatch(x, filters, loadedWorn)).map(x => x.itemId))]
-          .filter(id => refineSteps(refinePack, id).length);
+          .filter(id => refineSteps(refinePack, id).length && (mode.value!=='smith' || refinePack.items.get(id)?.weaponType!=null));
         renderChoices();
         if (announce) status('可選 ' + availableIds.length + ' 種裝備');
       };
@@ -196,69 +180,72 @@
       };
       const stopRun = () => { if (supplySession) supplySession.stop = true; };
       get('stop').onclick = stopRun;
-      get('smith-stop').onclick = stopRun;
-      get('smith-close').onclick = () => { get('smith').hidden = true; };
-      const syncSmithControls = () => {
-        const list = get('list');
-        const total = list.querySelectorAll('input').length;
-        const checked = list.querySelectorAll('input:checked').length;
-        get('smith-count').textContent = total ? `已選 ${checked} / ${total} 件` : '';
+      const applyMethod = async () => {
+        const smith = mode.value==='smith';
+        currentMode=mode.value;
+        get('smith').hidden=!smith;
+        get('rich').closest('label').hidden=smith;
+        source.disabled=smith;
+        if(smith) {
+          source.value=activeSource='backpack';
+          get('load').textContent='重新讀取';
+          get('start').textContent='開始神工匠精練';
+          get('target').max=String(readBackpackContext(true)?.s.character.skills?.WS_WEAPONREFINE || 1);
+          if(+get('target').value>+get('target').max) get('target').value=get('target').max;
+          loadedItems=[]; availableIds=[]; renderChoices();
+          await loadChoices();
+        } else {
+          get('target').max='10';
+          get('start').textContent=source.value==='warehouse'?'領料並精煉':'身上裝備精煉';
+          applyFilterChoices();
+        }
       };
-      get('mode').onchange = syncSmithControls;
-      get('sgoal').oninput = () => {
-        if (get('mode').value !== 'target') get('mode').value = 'target';
-      };
-      get('smith-all').onclick = () => {
-        for (const el of get('list').querySelectorAll('input')) el.checked = true;
-        syncSmithControls();
-      };
-      get('smith-clear').onclick = () => {
-        for (const el of get('list').querySelectorAll('input')) el.checked = false;
-        syncSmithControls();
+      mode.onchange=invoke(async()=>{
+        if(supplySession) {mode.value=currentMode;return;}
+        savePreferences();
+        await applyMethod();
+      });
+      panel.setSmithSkill=skill=>{
+        const option=mode.querySelector('option[value="smith"]');
+        if(skill>0 && !option) mode.append(new Option('神工匠武器精練','smith'));
+        if(!skill && option) {
+          option.remove();
+          if(currentMode==='smith') {mode.value=preferences.mode;void applyMethod();}
+        }
       };
       get('start').onclick=invoke(async()=>{
         const opts={mode:mode.value,background:background.checked,source:source.value,id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked,...readFilters()};
         if(!opts.id || ![opts.min,opts.max,opts.target].every(Number.isInteger) || opts.target<1 || opts.target>10 || opts.min<0 || opts.max>9 || opts.max<opts.min || opts.min>=opts.target) throw Error('請先讀取裝備並確認精煉範圍');
-        await beginSupplyRun(readBackpackContext(true),opts,status);
+        const bag=readBackpackContext(true);
+        if(mode.value==='smith') {
+          if(!bag || panel.dataset.actor!==String(state.activeCharId)) throw Error('無法確認目前角色');
+          const skill=bag.s.character.skills?.WS_WEAPONREFINE || 0;
+          if(!skill || opts.target>skill || refinePack?.items.get(opts.id)?.weaponType==null)
+            throw Error('請確認武器與技能可達目標');
+          const worn=refineWornSet(bag.s);
+          const uids=bag.s.inventory.filter(x=>x.itemId===opts.id && refineFilterMatch(x,opts,worn) &&
+            (x.refine||0)>=opts.min && (x.refine||0)<=opts.max && (x.refine||0)<opts.target).map(x=>x.uid);
+          if(!uids.length) throw Error('目前背包沒有符合條件的武器');
+          const strategy=get('mode').value;
+          await beginSupplyRun(bag,{skill:true,background:opts.background,uids:strategy==='single'?[uids.includes(hammerUid)?hammerUid:uids[0]]:uids,
+            target:opts.target,repeat:strategy==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
+        } else await beginSupplyRun(bag,opts,status);
       });
       panel.showSmith=async uid=>{
-        refinePack=await loadLootPack();
-        const current=readBackpackContext(true);
-        if(!current || !panel.isConnected)return;
-        const skill=current.s.character.skills?.WS_WEAPONREFINE || 0;
-        const items=current.s.inventory.filter(x=>!x.locked && !x.unidentified && !x.broken && refinePack.items.get(x.itemId)?.weaponType!=null && (x.refine||0)<skill);
-        if(!items.some(x=>x.uid===uid))return;
-        panel.open=true;get('smith').hidden=false;
-        const sgoal=get('sgoal');
-        sgoal.max=String(skill);
-        if(+sgoal.value>skill) sgoal.value=String(skill);
-        const list=get('list');list.replaceChildren();
-        for(const x of items) {
-          const label=document.createElement('label'), cb=document.createElement('input');
-          const lv=document.createElement('span'), name=document.createElement('span');
-          const itemName=refinePack.items.get(x.itemId).name;
-          label.className='roi-rf-weapon-item';
-          label.title='+'+(x.refine||0)+' '+itemName;
-          cb.type='checkbox';cb.value=x.uid;cb.checked=x.uid===uid;
-          cb.dataset.spec=JSON.stringify([x.itemId,x.refine||0,x.cards||[],x.forged??null,!!x.bound]);
-          cb.onclick=e=>{
-            if(e.ctrlKey||e.metaKey)for(const other of list.querySelectorAll('input'))if(other.dataset.spec===cb.dataset.spec)other.checked=cb.checked;
-            syncSmithControls();
-          };
-          lv.className='roi-rf-weapon-lv';lv.textContent='+'+(x.refine||0);
-          name.className='roi-rf-weapon-name';name.textContent=itemName;
-          label.append(cb,lv,name);list.append(label);
-        }
-        syncSmithControls();
-        get('forge').onclick=invoke(async()=>{
-          const smode=get('mode').value, target=smode==='target'?+get('sgoal').value:skill;
-          const uids=smode==='single'?[uid]:[...list.querySelectorAll('input:checked')].map(el=>+el.value);
-          if(!uids.length || !Number.isInteger(target)||target<1||target>skill)throw Error('請確認武器與技能可達目標');
-          await beginSupplyRun(readBackpackContext(true),{skill:true,background:background.checked,uids,target,repeat:smode==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
-        });
+        if(supplySession) throw Error('精煉進行中，請先停止');
+        const bag=readBackpackContext(true);
+        const item=bag?.s.inventory.find(x=>x.uid===uid);
+        if(!item || !bag.s.character.skills?.WS_WEAPONREFINE) return;
+        hammerUid=uid; panel.open=true; search.value=''; mode.value='smith';
+        await applyMethod();
+        if(!panel.isConnected || panel.dataset.actor!==String(state.activeCharId) || mode.value!=='smith')return;
+        get('item').value=String(item.itemId);
+        get('item').dispatchEvent(new Event('change'));
+        if(!get('item').value) status('這把武器未符合目前的納入條件');
       };
     }
     const skill=b.s.character.skills?.WS_WEAPONREFINE || 0;
+    panel.setSmithSkill(skill);
     syncRefineProgress();
     for(const r of b.rows){
       const container=b.modern?r.row:r.row.firstElementChild;

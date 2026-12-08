@@ -8,4 +8,4 @@
 - **倉庫開箱**：單批使用遊戲開箱。展開單疊超過 100 個的支援箱種，可選「連續開箱」並只將本次所得存倉。
 - **全隊換圖**：選好地圖後，讓同帳號的可移動隊員換圖並重新開始掛機。
 
-[遊戲官網](https://ro-idle.app/) · [安裝腳本](https://greasyfork.org/scripts/604952) · [更新紀錄](GREASYFORK.md)
+[遊戲官網](https://ro-idle.app/) · [安裝腳本](https://greasyfork.org/scripts/604952) · [更新紀錄](CHANGELOG.md)

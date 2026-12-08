@@ -633,7 +633,8 @@
         }
         const [uid] = queue.splice(pickIndex, 1), item = s.inventory.find(x => x.uid === uid);
         if (finished.has(uid)) continue;
-        if (!item || item.locked || item.broken || item.unidentified) throw Error('選取武器已變動');
+        if (!item) throw Error('背包已找不到選取的武器，請重新開啟武器清單');
+        if (item.locked || item.broken || item.unidentified) throw Error('選取武器已鎖定、損壞或未鑑定，請重新確認');
         const level = item.refine || 0, ability = s.character.skills?.WS_WEAPONREFINE || 0;
         if (level >= opts.target || level >= ability) continue;
         const def = refinePack.items.get(item.itemId), ore = refineSteps(refinePack, item.itemId)[level]?.material;
@@ -660,7 +661,8 @@
         const result = s.inventory.find(x => x.uid === uid);
         if (outcome === 'success') {
           totals.success++;
-          if (opts.repeat && result.refine < opts.target) queue.push(uid);
+          if (result.refine >= opts.target) totals.reached++;
+          else if (opts.repeat) queue.push(uid);
         } else {
           if (outcome === 'unknown') throw Error('精煉結果不明 · 未能確認指令回應、目標 UID 與材料消耗，已停止且不重送');
           finished.add(uid);
@@ -670,6 +672,7 @@
         status('已處理 ' + (++count) + ' 次 · 成功 '+totals.success+'、損壞 '+totals.broken);
         check();
       }
+      status('已完成 · 所選武器已處理完畢 · '+summaryText());
     } catch (error) {
       session.stop = true;
       status('已停止 · '+error.message+' · '+summaryText());

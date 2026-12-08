@@ -156,6 +156,21 @@
 
   const isMonsterDraft = (props) => typeof props?.update === 'function' && props.draft?.targets && props.draft?.escape;
 
+  function markLocalMonsterNames(select) {
+    const cells = select.parentElement?.querySelectorAll('table.mc-table > tbody > tr > td.mc-name');
+    if (!cells?.length) return;
+    const editor = getCommittedProps(select, isMonsterDraft);
+    const monsters = editor?.mapMonsters;
+    const ids = new Set(Array.isArray(monsters)
+      ? monsters.map(entry => positiveId(entry?.id ?? entry?.monsterId ?? entry)).filter(Boolean)
+      : []);
+    for (const cell of cells) {
+      // 遊戲以 monsterId 作為列的 React key，同名與調整順序都不影響判別。
+      const id = positiveId(getReactFiber(cell.parentElement)?.key);
+      cell.toggleAttribute('data-roi-local-monster', ids.has(id));
+    }
+  }
+
   function buildMonsterSyncPatch(draft, ids, mode) {
     if (!ids.length) return { message: '目前地圖沒有可同步的怪物，草稿未變更' };
     const rules = readMonsterRules(draft);
@@ -190,6 +205,9 @@
     }
     const label = element('label', '同步本圖怪物 ');
     label.append(select);
+    const addNow = element('button', '立即補齊本圖怪物');
+    addNow.type = 'button';
+    addNow.className = 'xp-btn small';
     const status = element('span');
     status.dataset.roiMonStatus = '';
     status.setAttribute('role', 'status');
@@ -206,30 +224,34 @@
       return positiveId(context?.characterId) || snapshotCharacterId(context?.snap);
     };
     let boundId = null, mode = 'off', lastMap = null;
-    const sync = (node) => {
-      if (!node || mode === 'off' || document.hidden) return;
+    const sync = (node, manual = false) => {
+      if (!node || (!manual && mode === 'off') || document.hidden) return;
       const props = readOpenKoreSection(openKore, '怪物控制', isMonsterDraft) ||
         getCommittedProps(node, isMonsterDraft);
       const map = props?.draft.lockMap;
-      if (!map || map === lastMap) return;
+      if (!map) {
+        if (manual) status.textContent = '無法確認目標地圖，草稿未變更';
+        return;
+      }
+      if (!manual && map === lastMap) return;
       const raw = props.mapMonsters;
       const ids = Array.isArray(raw) && raw.map((entry) => positiveId(entry?.id ?? entry?.monsterId ?? entry));
       if (!ids || ids.includes(null)) {
         if (status.textContent !== '無法確認本圖怪物清單，草稿未變更') status.textContent = '無法確認本圖怪物清單，草稿未變更';
         return;
       }
-      const { message, patch } = buildMonsterSyncPatch(props.draft, [...new Set(ids)], mode);
+      const { message, patch } = buildMonsterSyncPatch(props.draft, [...new Set(ids)], manual ? 'add' : mode);
       if (patch) props.update(patch);
-      lastMap = map;
+      if (!manual) lastMap = map;
       status.textContent = message;
       return patch ? 'updated' : undefined;
     };
     const tick = (host) => {
-      if (host && label.parentElement !== host) host.prepend(label, status);
+      if (host && label.parentElement !== host) host.prepend(label, addNow, status);
       try {
         const node = target();
         const id = readActor(node);
-        select.disabled = id === null;
+        select.disabled = addNow.disabled = id === null;
         if (id !== boundId) {
           boundId = id;
           mode = id === null ? 'off' : readValidatedSetting(settingKey(id), validateMode, 'off');
@@ -241,6 +263,16 @@
         return sync(node);
       } catch (error) {
         if (!(error instanceof FiberTraversalTimeout)) log('monster', error);
+      }
+    };
+    addNow.onclick = () => {
+      try {
+        const node = target();
+        const id = readActor(node);
+        if (id === null || id !== boundId) { tick(); return; }
+        sync(node, true);
+      } catch (error) {
+        status.textContent = error.message;
       }
     };
     select.onchange = () => {
@@ -411,7 +443,9 @@
       lootSyncPanels.set(lootAnchor, tick);
     }
 
-    const monSel = document.querySelector(monsterSelectSelector);
+    const monsterSelects = document.querySelectorAll(monsterSelectSelector);
+    for (const select of monsterSelects) markLocalMonsterNames(select);
+    const monSel = monsterSelects[0];
     const monHost = monSel?.parentElement;
     const monAnchor = openKore ?? monHost;
     if (monHost && !monHost.querySelector('[data-roi-mon-modes]')) {
