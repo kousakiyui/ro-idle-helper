@@ -6,6 +6,6 @@
 - **倉庫與市場**　將常用物品加星、保護貴重道具、使用遊戲原生出售確認，或搜尋各城鎮的攤位價格。
 - **背包精煉**　搜尋裝備、指定目標值，批次或逐件精煉，支援自動補料。
 
-**v3.5.23 新功能**　怪物控制以綠色粗體和「本圖」標示設定地圖會出現的怪物，方便逐隻調整動作與逃生條件。
+**v3.5.23.1 更新**　修正新版 OpenKore 按「立即補齊本圖怪物」時誤報無法確認目標地圖的問題。
 
 [完整更新紀錄](https://github.com/kousakiyui/ro-idle-helper/blob/main/CHANGELOG.md) · [問題回報](https://github.com/kousakiyui/ro-idle-helper/issues)
