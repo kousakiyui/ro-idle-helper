@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手
 // @namespace    local.ro-idle.warehouse-helper
-// @version      3.6.1
+// @version      3.6.2
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -42,7 +42,7 @@
   function validatePrefs(value) {
     if (!isPlainRecord(value)) throw Error('偏好設定格式不符');
     const result = {};
-    for (const key of ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect', 'whAutoEquipCard', 'hudMin', 'mktUpperFold', 'charAttentionOnly', 'charAttentionFirst']) {
+    for (const key of ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect', 'stopAlerts', 'boxEntry', 'boxDeposit', 'marketCategories', 'townScroll', 'priceSearch', 'smithEntry', 'rotationEntry', 'hudAutoYield', 'cartShortcut', 'quickFavorites', 'refineMaster', 'partyMoveEntry', 'mvpBadge', 'itemMenu', 'menuMail', 'menuSearch', 'menuFavorite', 'menuBox', 'menuHammer', 'menuBatch', 'menuCopy', 'whAutoEquipCard', 'hudMin', 'mktUpperFold', 'charAttentionOnly', 'charAttentionFirst']) {
       if (!Object.hasOwn(value, key)) continue;
       if (typeof value[key] !== 'boolean') throw Error('偏好設定的 ' + key + ' 必須是開關');
       result[key] = value[key];
@@ -759,6 +759,8 @@
     rares: [], rareRev: 0,
     missed: 0,
     sound: false, notify: false, moneyColor: true, itemHover: true, marketHover: true,
+    stopAlerts: true, boxEntry: true, boxDeposit: true, marketCategories: true, townScroll: true, priceSearch: true, smithEntry: true, rotationEntry: true,
+    hudAutoYield: true, cartShortcut: true, quickFavorites: true, refineMaster: true, partyMoveEntry: true, mvpBadge: true, itemMenu: true, menuMail: true, menuSearch: true, menuFavorite: true, menuBox: true, menuHammer: true, menuBatch: true, menuCopy: true,
     whProtectPins: true, mvpMergeRoster: false, charAlerts: {}, whProtect: true, whAutoEquipCard: true,
     whMarks: {}, whAutoLocks: {}, customProtectWords: [],
     hudMin: false, hudPos: null, mktUpperFold: false,
@@ -828,7 +830,7 @@
   }
 
   const prefKeys = ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect',
-    'whAutoEquipCard', 'hudMin', 'hudPos', 'mktUpperFold', 'hudMetrics', 'hudCompactMetrics',
+    'stopAlerts', 'boxEntry', 'boxDeposit', 'marketCategories', 'townScroll', 'priceSearch', 'smithEntry', 'rotationEntry', 'hudAutoYield', 'cartShortcut', 'quickFavorites', 'refineMaster', 'partyMoveEntry', 'mvpBadge', 'itemMenu', 'menuMail', 'menuSearch', 'menuFavorite', 'menuBox', 'menuHammer', 'menuBatch', 'menuCopy', 'whAutoEquipCard', 'hudMin', 'hudPos', 'mktUpperFold', 'hudMetrics', 'hudCompactMetrics',
     'hudNumberFormat', 'charAttentionOnly', 'charAttentionFirst'];
   const prefValueSig = (value) => JSON.stringify(value ?? null);
   // 本頁最後一次與已存值同步時的各欄位；儲存時只寫入與此不同（本頁改過）的欄位。
@@ -869,7 +871,7 @@
   const townResultsObserver = new ResizeObserver(sizeTownSearchResults);
 
   function refreshTownSearchResults(ui) {
-    const table = ui?.form.closest('fieldset')?.querySelector(':scope > table.xp-table');
+    const table = state.townScroll === false ? null : ui?.form.closest('fieldset')?.querySelector(':scope > table.xp-table');
     const rows = table?.tBodies[0]?.rows;
     const visibleRows = [];
     let offers = 0;
@@ -994,7 +996,8 @@
         if (state.moneyColor && val && (val[2] || pCols.has(td.cellIndex))) {
           applyMoneyColor(td, val[1]);
         }
-        if (hasTownSearch && td.dataset.roiMarketCol === 'price') {
+        if (state.priceSearch === false) td.querySelector('[data-roi-price-search]')?.remove();
+        if (state.priceSearch !== false && hasTownSearch && td.dataset.roiMarketCol === 'price') {
           const row = td.closest('tr');
           const itemCell = [...row.cells].find((c) => c.dataset.roiMarketCol === 'item');
           const nameBtn = itemCell?.querySelector('button,a');
@@ -1059,7 +1062,7 @@
     if (previous.length > 0) {
       const stopped = characters.filter((c) => !c.running && prevRun.has(Number(c.id)));
       for (const c of stopped) recordCharAlert(c.id, '已停止掛機');
-      if (notify && stopped.length) alertUser('🚨 分身停機警告', `${stopped.map((c) => c.name).join('、')} 已停止掛機`, true);
+      if (notify && state.stopAlerts !== false && stopped.length) alertUser('🚨 分身停機警告', `${stopped.map((c) => c.name).join('、')} 已停止掛機`, true);
     }
     state.chars = characters;
     state.myCharIds = new Set(characters.map((c) => Number(c.id)));
@@ -1607,6 +1610,34 @@
     return items;
   }
 
+  // 背景指令直接呼叫 API；遊戲另有自己的倉庫快取，需由原生唯讀按鈕重讀。
+  let pendingWarehouseRefresh = null;
+  function markWarehouseChanged(actor, epoch) {
+    if (actor !== Number(state.activeCharId) || epoch !== refineIdentityEpoch) return;
+    pendingWarehouseRefresh = { actor, epoch };
+    queueMicrotask(refreshNativeWarehouseIfNeeded);
+  }
+  function refreshNativeWarehouseIfNeeded() {
+    const pending = pendingWarehouseRefresh;
+    if (!pending) return;
+    if (pending.actor !== Number(state.activeCharId) || pending.epoch !== refineIdentityEpoch) {
+      pendingWarehouseRefresh = null;
+      return;
+    }
+    if (document.hidden || document.querySelector('dialog[open]')) return;
+    const classic = [...document.querySelectorAll('fieldset > legend')].filter(legend =>
+      /^倉庫(?:\s*[（(]|$)/.test(clean(legend.textContent))).map(legend => legend.parentElement);
+    const grids = [...document.querySelectorAll('[role="group"][aria-label="倉庫"]')].map(grid => grid.parentElement);
+    for (const panel of [...classic, ...grids]) {
+      const refresh = [...panel.querySelectorAll('button')].find(button =>
+        clean(button.textContent) === '重新整理' && visible(button) && !button.disabled &&
+        [...button.parentElement.children].some(peer => peer.tagName === 'BUTTON' && /^(?:取出|領出)\s*\d+\s*項/.test(clean(peer.textContent))));
+      if (!refresh) continue;
+      pendingWarehouseRefresh = null;
+      refresh.click();
+      return;
+    }
+  }
   let whSearchBusy = false;
   const warehouseRowSignatures = new WeakMap();
   function showWarehouseGuardNotice(field) {
@@ -1637,7 +1668,11 @@
     });
     for (const f of fields) {
       showWarehouseGuardNotice(f);
-      if (!state.whProtect) continue;
+      if (!state.whProtect) {
+        f.querySelectorAll('[data-ro-wh-bar],[data-ro-lock],[data-roi-wh-pin-search]').forEach(el => el.remove());
+        f.querySelectorAll('[data-roi-wh-locked]').forEach(el => el.removeAttribute('data-roi-wh-locked'));
+        continue;
+      }
       const usesNativeGuard = hasWarehouseGuard(f);
       let bar = f.querySelector('[data-ro-wh-bar]');
       if (!bar) {
@@ -2137,6 +2172,8 @@
     const qtyInput = dlg.querySelector('[data-box-qty]');
     const stockEl = dlg.querySelector('[data-box-stock]');
     const autoDepBox = dlg.querySelector('[data-box-autodeposit]');
+    autoDepBox.checked = state.boxDeposit !== false;
+    autoDepBox.onchange = () => { state.boxDeposit = autoDepBox.checked; savePrefs(); syncHudSettings(); };
     const statusEl = dlg.querySelector('[data-box-status]');
     const lootEl = dlg.querySelector('[data-box-loot]');
     const closeBtn = dlg.querySelector('[data-box-close]');
@@ -2273,7 +2310,7 @@
       WAREHOUSE_OPEN_BOXES.has(props.itemId) && positiveId(props.where?.sid) && Number.isSafeInteger(props.have));
     for (const native of nativeButtons) {
       const props = context(native);
-      if (!props || props.have <= 100) continue;
+      if (state.boxEntry === false || !props || props.have <= 100) continue;
       let button = native.nextElementSibling;
       if (!button?.hasAttribute('data-roi-wh-open-box')) {
         button = document.createElement('button');
@@ -2353,6 +2390,10 @@
   }
 
   function refreshWarehouseFavorites() {
+    if (state.quickFavorites === false) {
+      document.querySelectorAll('[data-roi-quick-favorite]').forEach(button => button.remove());
+      return;
+    }
     for (const filter of document.querySelectorAll(favoriteFilterSelector)) {
       const panel = filter.parentElement?.parentElement;
       const view = warehouseFavoriteView(filter);
@@ -3936,6 +3977,10 @@
     return 'unknown';
   }
   function mountSupplyControls() {
+    if (state.refineMaster === false && !supplySession) {
+      document.querySelectorAll('[data-roi-supply],[data-roi-hammer]').forEach(el => el.remove());
+      return;
+    }
     if(document.hidden || !document.querySelector('input[aria-label="搜尋物品"]')) return;
     const b=readFiberForUi(()=>readBackpackContext());
     if(!b) return;
@@ -4144,6 +4189,7 @@
       });
       panel.setSmithSkill=skill=>{
         const option=mode.querySelector('option[value="smith"]');
+        if (state.smithEntry === false && !supplySession) skill=0;
         if(skill>0 && !option) mode.append(new Option('神工匠武器精練','smith'));
         if(!skill && option) {
           option.remove();
@@ -4189,6 +4235,7 @@
       if(!container)continue;
       const existing=container.querySelector('[data-roi-hammer]');
       if(!skill || r.cat!=='weapon'||!r.st||r.st.locked||r.st.unidentified||r.st.broken||(r.st.refine||0)>=skill){existing?.remove();continue;}
+      if (state.smithEntry === false && !supplySession) { existing?.remove(); continue; }
       if(existing?.dataset.roiHammer===String(r.uid))continue;
       existing?.remove();
       const hammer=document.createElement('button');hammer.type='button';hammer.className='roi-btn';hammer.dataset.roiHammer=r.uid;
@@ -4291,7 +4338,7 @@
   }
 
   document.addEventListener('click', (event) => {
-    if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+    if (state.cartShortcut === false || event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
     const modern = target.closest('[role="listbox"][aria-label="道具"] [role="option"], [role="group"][aria-label="道具"] button[aria-selected]');
@@ -4982,7 +5029,8 @@
 
     const cf = findCityVendingFieldset();
     const host = cf || searchField;
-    if (!host) {
+    if (!host || state.marketCategories === false) {
+      mktSwitch.remove();
       mktPanel.hidden = true;
       mktPanel.remove();
       document.querySelectorAll('[data-roi-browse-hidden]').forEach((el) => el.removeAttribute('data-roi-browse-hidden'));
@@ -5048,6 +5096,52 @@
     if (Object.hasOwn(state.whPins, selected)) select.value = selected;
   }
 
+  document.addEventListener('change', event => {
+    const pane = document.querySelector('#pane-cfg.active');
+    if (pane && !pane.contains(event.target)) queueMicrotask(syncHudSettings);
+  });
+  function mirrorTarget(input) {
+    const selector = input.dataset.roMirror;
+    if (selector === '#roi-mkt-favorites') return mktPanel.querySelector(selector);
+    if (selector.startsWith('[data-ro-rotation-target=')) return document.querySelector(selector);
+    const controls = [...document.querySelectorAll(selector)];
+    return controls.find(visible) || controls.find(el => !el.closest('[hidden]'));
+  }
+
+  function syncMirroredSettings(pane) {
+    const rotationOptions = pane.querySelector('[data-ro-rotation-options]');
+    if (rotationOptions?.open && !rotationOptions.querySelector('label')) {
+      for (const target of document.querySelectorAll('[data-ro-rotation-target]')) {
+        const label = element('label'), input = document.createElement('input');
+        input.type = 'checkbox';
+        input.dataset.roMirror = '[data-ro-rotation-target="' + target.dataset.roRotationTarget + '"]';
+        label.append(input, target.parentElement.textContent);
+        rotationOptions.append(label);
+      }
+    }
+    if (rotationOptions) rotationOptions.hidden = state.rotationEntry === false;
+    const owner = pane.querySelector('[data-ro-refine-owner]');
+    const caption = '目前角色：' + state.activeCharName + '（開啟背包後可調整）';
+    const idleOwner = pane.querySelector('[data-ro-idle-owner]');
+    const idleCaption = '目前角色：' + state.activeCharName + '（開啟對應掛機設定後可調整）';
+    if (idleOwner.textContent !== idleCaption) idleOwner.textContent = idleCaption;
+    if (owner.textContent !== caption) owner.textContent = caption;
+    for (const input of pane.querySelectorAll('[data-ro-mirror]')) {
+      const original = mirrorTarget(input);
+      const panel = original?.closest('[data-roi-supply]');
+      const unavailable = !original || original.disabled || (!original?.dataset.roRotationTarget && input.dataset.roMirror !== '#roi-mkt-favorites' && !!original.closest('[hidden]')) ||
+        !!panel && (panel.dataset.actor !== String(state.activeCharId) || !!supplySession);
+      input.disabled = unavailable;
+      if (input.tagName === 'SELECT') {
+        const options = original ? [...original.options] : [];
+        if (input.length !== options.length || options.some((o,i) => o.value !== input.options[i].value || o.text !== input.options[i].text || o.disabled !== input.options[i].disabled))
+          input.replaceChildren(...options.map(o => o.cloneNode(true)));
+        input.value = original?.value ?? '';
+      } else input.checked = !!original?.checked;
+    }
+    for (const key of ['refineMaster','smithEntry']) pane.querySelector('[data-ro-pref="'+key+'"]').disabled = !!supplySession;
+    pane.querySelector('[data-ro-pref="boxDeposit"]').disabled = !!document.querySelector('[data-box-autodeposit]:disabled');
+  }
   function syncHudSettings() {
     const pane = document.querySelector('#pane-cfg.active');
     if (!pane) return;
@@ -5067,6 +5161,7 @@
     }
     orderHudRows(metricSettings, rows.sort((a, b) =>
       (positions.get(a.dataset.roMetricSetting) ?? Infinity) - (positions.get(b.dataset.roMetricSetting) ?? Infinity)));
+    syncMirroredSettings(pane);
     syncOldPins(pane);
     pane.querySelector('#c-price-lock').checked = priceOptions.enabled;
     const priceThreshold = pane.querySelector('#c-price-threshold');
@@ -5249,7 +5344,9 @@
       [data-ro-metric-setting], #roi-char-filters { display:flex; align-items:center; gap:6px; }
       [data-ro-metric-setting] label { flex:1; min-width:0; }
       #roi-char-filters { flex-wrap:wrap; margin-bottom:8px; font-size:11.5px; color:var(--roi-muted); }
-      #pane-cfg fieldset { min-inline-size:0; margin:0 0 8px; display:grid; gap:6px; }
+      #pane-cfg > details { min-inline-size:0; margin:0 0 6px; }
+      #pane-cfg > details[open] > label, #pane-cfg [data-ro-rotation-options] label { margin-block:5px; }
+      #pane-cfg label:has([data-ro-mirror]:disabled) { opacity:.68; }
       #pane-cfg legend { color:var(--roi-title-text); font-weight:700; font-size:11.5px; padding:0 4px; }
       #pane-cfg label { display:flex; align-items:center; flex-wrap:wrap; gap:5px; font-size:11.5px; }
       #pane-cfg label > input { margin:0 3px 0 0; accent-color:var(--roi-info); }
@@ -5300,6 +5397,17 @@
       .roi-rf-status { padding:6px 9px; border-radius:6px; background:var(--roi-info-soft); border:1px solid color-mix(in srgb,var(--roi-info) 28%,var(--roi-edge-soft)); font-size:11.5px; color:var(--roi-info); line-height:1.4; }
       .roi-rf-status[data-state="error"] { background:var(--roi-danger-soft); border-color:color-mix(in srgb,var(--roi-danger) 38%,var(--roi-edge-soft)); color:var(--roi-danger); }
       .roi-rf-status:empty { display:none; }
+      dialog[data-roi-mail] { position:fixed; inset:0; margin:auto; width:min(92vw,460px); max-height:88vh; padding:14px; border:1px solid var(--roi-edge); border-radius:10px; background:var(--roi-panel); color:var(--roi-text); box-sizing:border-box; }
+      dialog[data-roi-mail][open] { display:flex; flex-direction:column; gap:10px; }
+      dialog[data-roi-mail]::backdrop { background:#10131b99; }
+      dialog[data-roi-mail] > div { overflow:auto; min-height:0; }
+      dialog[data-roi-mail] label { display:grid; gap:3px; margin-bottom:6px; }
+      dialog[data-roi-mail] ul { list-style:none; padding:0; }
+      dialog[data-roi-mail] li { padding:4px; border-bottom:1px solid var(--roi-edge); }
+      dialog[data-roi-mail] footer { display:flex; justify-content:flex-end; gap:6px; }
+      dialog[data-roi-mail] > p { margin:0; max-height:18vh; overflow:auto; }
+      #pane-cfg > details > summary { cursor:pointer; font-weight:bold; padding:3px; }
+      #pane-cfg > details[open] > summary { margin-bottom:6px; }
       #c-settings-status:not(:empty) { padding:5px 8px; margin-bottom:8px; border-radius:6px; background:var(--roi-warn-soft); border:1px solid color-mix(in srgb,var(--roi-warning) 35%,var(--roi-edge-soft)); font-size:11.5px; }
       [data-roi-hammer] { margin-left:6px; padding:1px 6px; font-size:11.5px; line-height:1.25; }
       [data-roi-refine-progress] { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border-top:1px solid var(--roi-edge); background:var(--roi-info-soft); font-size:11.5px; color:var(--roi-info); line-height:1.35; }
@@ -5315,7 +5423,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.1</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.2</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -5363,15 +5471,18 @@
           <div id="u-llist" style="max-height:190px;overflow:auto;">尚無撿取紀錄...</div>
         </div>
         <div class="ro-pane" id="pane-cfg">
-          <div data-roi-browser-menu hidden style="margin-bottom:8px;"></div>
-          <fieldset class="ro-box"><legend>顯示與通知</legend>
+
+          <details class="ro-box" data-ro-section="display"><summary>介面與提示</summary>
+            <div data-roi-browser-menu hidden style="margin-bottom:8px;"></div>
             <label><input type="checkbox" data-ro-pref="itemHover"> 背包與倉庫物品懸浮提示</label>
             <label><input type="checkbox" data-ro-pref="marketHover"> 攤位商品懸浮提示</label>
             <label><input type="checkbox" data-ro-pref="moneyColor"> 金額分色</label>
             <label><input type="checkbox" data-ro-pref="sound"> 音效</label>
             <label><input type="checkbox" data-ro-pref="notify"> 桌面通知</label>
-          </fieldset>
-          <fieldset class="ro-box"><legend>效率儀表盤欄位</legend>
+          <label><input type="checkbox" data-ro-pref="hudAutoYield"> 技能加點時儀表盤自動讓位</label>
+</details>
+          <details class="ro-box" data-ro-section="stats"><summary>戰鬥與分身統計</summary>
+            <label><input type="checkbox" data-ro-pref="stopAlerts"> 分身停機通知</label>
             <label>此分頁版型 <select id="c-hud-view" class="xp-input">${hudOptions(hudViewOptions)}</select></label>
             <label>此分頁欄數 <select id="c-hud-columns" class="xp-input">${hudOptions(hudColumnOptions)}</select></label>
             <label>數字格式 <select id="c-hud-number" class="xp-input">${hudOptions(hudNumberFormats)}</select></label>
@@ -5383,8 +5494,34 @@
                   <button type="button" class="roi-btn" style="padding:2px 7px;font-size:11px;" aria-label="${label}下移" data-ro-metric-move="1">↓</button>
                 </div>`).join('')}
             </div>
-          </fieldset>
-          <fieldset class="ro-box"><legend>倉庫</legend>
+          <label><input type="checkbox" data-ro-pref="charAttentionOnly"> 只看停止或異常</label>
+            <label><input type="checkbox" data-ro-pref="charAttentionFirst"> 停止或異常置頂</label>
+</details>
+          <details class="ro-box" data-ro-section="idle"><summary>掛機與怪物控制</summary><small data-ro-idle-owner></small>
+            <label><input type="checkbox" id="c-rare-sync"> 隨地圖同步必撿稀有掉落</label>
+            <label title="請先開啟該角色的道具與補給"><input type="checkbox" id="c-loot-sync"> 本角隨地圖自動設定戰利品（道具與補給開啟時）</label>
+          <label>消耗品 <select data-ro-mirror="#roi-loot-category-consumable"></select></label>
+            <label>裝備 <select data-ro-mirror="#roi-loot-category-equipment"></select></label>
+            <label>卡片 <select data-ro-mirror="#roi-loot-category-card"></select></label>
+            <label>其他 <select data-ro-mirror="#roi-loot-category-other"></select></label>
+            <label>本角怪物同步 <select data-ro-mirror="[data-roi-mon-mode]"></select></label>
+</details>
+          <details class="ro-box" data-ro-section="refine"><summary>背包與精煉</summary>
+            <label><input type="checkbox" data-ro-pref="smithEntry"> 顯示已學習的神工匠技能入口</label><label><input type="checkbox" data-ro-pref="refineMaster"> 顯示背包精煉大師與神工匠入口</label>
+            <small data-ro-refine-owner></small><label>精煉處理方式 <select data-ro-mirror="[data-roi-supply] [data-refine-mode]"></select></label>
+            <label>安全值以上用濃縮礦 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-rich]"></label>
+            <label>背景續煉 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-roi-refine-background]"></label>
+            <label>包含已穿戴 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-worn]"></label>
+            <label>包含綁定 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-bound]"></label>
+            <label>包含插卡 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-cards]"></label>
+            <label>包含鍛造 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-forged]"></label>
+            <label>神工匠技能模式 <select data-ro-mirror="[data-roi-supply] [data-mode]"></select></label>
+            <label>神工匠背景補料 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-restock]"></label>
+            <label>失敗繼續下一件 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-continue]"></label>
+</details>
+          <details class="ro-box" data-ro-section="warehouse"><summary>倉庫與搬運</summary>
+            <label><input type="checkbox" data-ro-pref="boxEntry"> 顯示連續開箱</label>
+            <label><input type="checkbox" data-ro-pref="boxDeposit"> 開箱後自動存倉</label>
             <details id="roi-old-pins" hidden><summary>舊版倉庫自選</summary>
               <p>展開遊戲內的物品詳情，按「☆ 收藏」即可加入官方 ★ 分頁。下列為舊助手的本機清單。</p>
               <label><input type="checkbox" data-ro-pref="whProtectPins"> 清倉時保護這份舊清單</label>
@@ -5394,24 +5531,47 @@
             <label><input type="checkbox" data-ro-pref="whAutoEquipCard"> 舊版倉庫自動保護卡片、精煉或有洞裝備（新版依遊戲保護設定）</label>
             <label><input type="checkbox" id="c-price-lock"> 掛牌價自動保護</label>
             <label>保護門檻 <input type="number" id="c-price-threshold" min="1" max="1000000000000" step="1" value="${priceOptions.threshold}"> Zeny</label>
-          </fieldset>
-          <fieldset class="ro-box"><legend>攤位</legend>
-            <label><input type="checkbox" data-ro-pref="mktUpperFold"> 收折手推車、開攤及紀錄</label>
-            <label><input type="checkbox" id="c-market-min"> 只顯示同規格最低價</label>
-          </fieldset>
-          <fieldset class="ro-box"><legend>掛機設定</legend>
-            <label><input type="checkbox" id="c-rare-sync"> 隨地圖同步必撿稀有掉落</label>
-            <label title="請先開啟該角色的道具與補給"><input type="checkbox" id="c-loot-sync"> 本角隨地圖自動設定戰利品（道具與補給開啟時）</label>
-          </fieldset>
-          <div id="c-settings-status" role="status" style="color:var(--roi-warning);"></div>
+          <label><input type="checkbox" data-ro-pref="whProtect"> 倉庫助手保護</label>
+            <label><input type="checkbox" data-ro-pref="quickFavorites"> 倉庫快捷收藏</label>
+            <label><input type="checkbox" data-ro-pref="cartShortcut"> Ctrl／⌘ 快捷移入手推車</label>
+
           <div style="font-weight:700;color:var(--roi-title-text);margin-bottom:4px;font-size:11.5px;">🔒 自訂倉庫貴重保護詞 (由你決定)</div>
           <textarea id="i-words" rows="2" placeholder="例：布里刊, 亡者遺物, 神之金屬, 鋁" style="width:100%;box-sizing:border-box;background:var(--roi-inset);color:var(--roi-text);border:1px solid var(--roi-edge);border-radius:6px;padding:6px 8px;font:inherit;font-size:11.5px;user-select:text;"></textarea>
           <button id="b-save-words" class="roi-btn roi-btn-primary" style="width:100%;margin:6px 0 8px;">💾 儲存自訂貴重詞並套用至倉庫</button>
-          <div style="display:flex;gap:6px;">
+</details>
+          <details class="ro-box" data-ro-section="market"><summary>攤位與查價</summary>
+            <label><input type="checkbox" data-ro-pref="marketCategories"> 顯示商品分類與比價</label>
+            <label><input type="checkbox" data-ro-pref="townScroll"> 跨城查價結果超過五筆時捲動</label>
+            <label><input type="checkbox" data-ro-pref="priceSearch"> 攤位價格旁顯示查價按鈕</label>
+            <label><input type="checkbox" data-ro-pref="mktUpperFold"> 收折手推車、開攤及紀錄</label>
+            <label><input type="checkbox" id="c-market-min"> 只顯示同規格最低價</label>
+          <label>只看收藏 <input type="checkbox" data-ro-mirror="#roi-mkt-favorites"></label>
+</details>
+          <details class="ro-box" data-ro-section="mvp"><summary>MVP 與隊伍</summary>
+            <label><input type="checkbox" data-ro-pref="rotationEntry"> 顯示自動輪替工具</label><label><input type="checkbox" data-ro-pref="mvpBadge"> MVP 重生時段提示</label>
+            <label><input type="checkbox" data-ro-pref="mvpMergeRoster"> 合併同帳號分身紀錄</label>
+            <label><input type="checkbox" data-ro-pref="partyMoveEntry"> 顯示隊伍換圖工具</label>
+            <details data-ro-rotation-options><summary>輪替的 MVP 與地圖</summary></details>
+</details>
+          <details class="ro-box" data-ro-section="menu"><summary>物品右鍵與寄送</summary>
+            <label><input type="checkbox" data-ro-pref="itemMenu"> 使用物品右鍵選單</label>
+            <label><input type="checkbox" data-ro-pref="menuMail"> 倉庫單件與批量寄送</label>
+            <label><input type="checkbox" data-ro-pref="menuSearch"> 跨城查同款</label>
+            <label><input type="checkbox" data-ro-pref="menuFavorite"> 收藏</label>
+            <label><input type="checkbox" data-ro-pref="menuBox"> 開箱</label>
+            <label><input type="checkbox" data-ro-pref="menuHammer"> 用神工匠精練</label>
+            <label><input type="checkbox" data-ro-pref="menuBatch"> 勾選同種物品</label>
+            <label><input type="checkbox" data-ro-pref="menuCopy"> 複製名稱與道具 ID</label>
+</details>
+          <details class="ro-box" data-ro-section="backup"><summary>資料與備份</summary>
+            <div style="display:flex;gap:6px;">
             <button id="b-exp-json" class="roi-btn" style="flex:1;">📤 匯出備份</button>
             <button id="b-imp-json" class="roi-btn" style="flex:1;">📥 匯入還原</button>
             <input type="file" id="i-imp-file" accept=".json" style="display:none;">
           </div>
+          </details>
+          <div id="c-settings-status" role="status" style="color:var(--roi-warning);"></div>
+
         </div>
       </div>
     `;
@@ -5448,7 +5608,7 @@
         .filter(rect => rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight &&
           rect.right > rect.left && rect.bottom > rect.top);
       if (!controls.length) yieldDismissed = false;
-      if (state.hudMin || yieldDismissed || !rects.length ||
+      if (state.hudAutoYield === false || state.hudMin || yieldDismissed || !rects.length ||
           !rects.some(rect => intersects(rect, hudRect ??= hud.getBoundingClientRect()))) {
         hud.removeAttribute('data-roi-hud-yield');
         return;
@@ -5576,6 +5736,23 @@
     });
 
     const settings = hud.querySelector('#pane-cfg');
+    for (const section of settings.querySelectorAll('[data-ro-section]')) {
+      const key = 'roi-settings-open:' + section.dataset.roSection;
+      try { section.open = sessionStorage.getItem(key) === '1'; } catch {}
+      section.ontoggle = () => { try { sessionStorage.setItem(key, section.open ? '1' : '0'); } catch {} };
+    }
+    settings.querySelector('[data-ro-rotation-options]').ontoggle = syncHudSettings;
+    settings.addEventListener('change', event => {
+        const input = event.target.closest('[data-ro-mirror]');
+        if (!input) return;
+        const original = mirrorTarget(input);
+        if (original && !original.disabled && (original.dataset.roRotationTarget || input.dataset.roMirror === '#roi-mkt-favorites' || !original.closest('[hidden]')) &&
+            (!original.closest('[data-roi-supply]') || !supplySession && original.closest('[data-roi-supply]').dataset.actor === String(state.activeCharId))) {
+          if (input.type === 'checkbox') { if (input.checked !== original.checked) original.click(); }
+          else { original.value = input.value; original.dispatchEvent(new Event('change', { bubbles:true })); }
+        }
+        syncHudSettings();
+    });
     const settingsStatus = settings.querySelector('#c-settings-status');
     const bossFilter = hud.querySelector('#u-mvp-boss');
     bossFilter.onchange = () => renderMvpHistory(true);
@@ -5638,6 +5815,14 @@
         }
         if (key === 'whProtectPins') refreshWarehouse();
         if (key === 'whAutoEquipCard') refreshWarehouse(true);
+        if (key === 'boxDeposit') {
+          const original = document.querySelector('[data-box-autodeposit]');
+          if (original && !original.disabled) original.checked = state.boxDeposit;
+        }
+        if (key.startsWith('charAttention')) renderChars();
+        if (key === 'mvpMergeRoster' || key === 'mvpBadge' || key === 'rotationEntry') mvpRadar?.refreshPreferences();
+        if (key === 'hudAutoYield') hudYield?.();
+        if (['partyMoveEntry','quickFavorites','refineMaster','whProtect','marketCategories','townScroll','priceSearch','boxEntry','smithEntry'].includes(key)) runPageRouter();
         if (key === 'mktUpperFold') syncMktMount();
       };
     }
@@ -6179,10 +6364,12 @@
   }
   async function partyCommand(id, command, expectedCommandRevision) {
     if (!Number.isSafeInteger(id) || id <= 0) throw new PartyMoveError('角色編號不正確');
+    const epoch = refineIdentityEpoch;
     const body = await partyApiJson(`/api/characters/${id}/commands`, { method: 'POST',
       headers: { 'content-type': 'application/json', 'x-ro-client': '1' },
       body: JSON.stringify({ commandId: partyCommandId(), command, expectedCommandRevision }) });
     if (body?.ok !== true) throw new PartyMoveError('伺服器沒有確認這個指令', 200, 'NOT_OK');
+    if (command.type === 'storageWithdraw' || command.type === 'storageDeposit') markWarehouseChanged(id, epoch);
     pageNet.events.dispatchEvent(new Event('kick'));
     return body;
   }
@@ -6348,7 +6535,7 @@
   function syncPartyMoveBar() {
     const bars = [...document.querySelectorAll('[data-roi-party-move-bar]')];
     const group = partyMapGroup();
-    if (!group) { if (!partyMoveActive) bars.forEach((b) => b.remove()); return; }
+    if (!group || state.partyMoveEntry === false) { if (!partyMoveActive) bars.forEach((b) => b.remove()); return; }
     let bar = bars.shift();
     bars.forEach((b) => b.remove());
     if (!bar) {
@@ -6365,7 +6552,7 @@
     if (group.nextElementSibling !== bar) group.after(bar);
   }
 
-  const hasActiveOperation = () => !!supplySession || cartShortcutBusy || whBoxOpenBusy || partyMoveActive !== null;
+  const hasActiveOperation = () => warehouseMailBusy || !!supplySession || cartShortcutBusy || whBoxOpenBusy || partyMoveActive !== null;
   const isActiveWindow = () => hasActiveOperation() ||
     (!document.hidden && (document.hasFocus() || performance.now() - lastInteractionAt <= TIMING.recentInteraction));
 
@@ -6453,6 +6640,7 @@
   let lastRouterAt = 0;
   function runPageRouter() {
     lastRouterAt = Date.now();
+    refreshNativeWarehouseIfNeeded();
     readFiberForUi(refreshRareHelper);
     const refreshAnnotations = !document.hidden || hasActiveOperation();
     if (refreshAnnotations && document.querySelector('table.xp-table')) alignAndColorizeNativeMarkets();
@@ -7646,6 +7834,8 @@
       return { kills, sources };
     }
     function refreshPreferences() {
+      const rotation = panel.querySelector('.mvp-rotation');
+      if (rotation) rotation.hidden = state.rotationEntry === false && !rotation.dataset.running;
       mergeSwitch.checked = state.mvpMergeRoster;
       if (isRadarOpen()) render();
       else if (latestData) updateFloatingBadge(latestData);
@@ -7662,7 +7852,7 @@
         const info = bossTiming(name, maps, kills, now);
         if (info.state === 'window') windowCount++;
       }
-      const text = windowCount > 0 ? String(windowCount) : '';
+      const text = state.mvpBadge !== false && windowCount > 0 ? String(windowCount) : '';
       if (openBadge.textContent !== text) openBadge.textContent = text;
     }
 
@@ -7988,6 +8178,7 @@
     // One controller owns the entire rotation, including the interval between party moves.
     function mountRotation() {
       const details = node('details', null, 'mvp-rotation'), options = node('div', null, 'mvp-rotation-list');
+      details.hidden = state.rotationEntry === false;
       details.append(node('summary', '自動輪替 MVP'), options);
       const choices = [];
       for (const [boss, maps] of Object.entries(schedules)) {
@@ -7995,6 +8186,7 @@
           if (!(delay > 0)) continue;
           const label = node('label'), box = node('input');
           box.type = 'checkbox';
+          box.dataset.roRotationTarget = String(choices.length + 1);
           label.append(box, boss + ' · ' + place);
           options.append(label);
           choices.push({ boss, id, place, delay, box });
@@ -8086,6 +8278,7 @@
         if (!navigator.locks?.request) { status.textContent = '此瀏覽器無法鎖定輪替分頁'; return; }
         const session = new AbortController();
         running = session;
+        details.dataset.running = '1';
         control.textContent = '停止輪替';
         choices.forEach(c => { c.box.disabled = true; });
         try {
@@ -8097,6 +8290,8 @@
         finally {
           running = null;
           cancelTravel = null;
+          delete details.dataset.running;
+          details.hidden = state.rotationEntry === false;
           control.textContent = '開始輪替';
           choices.forEach(c => { c.box.disabled = false; });
         }
@@ -8114,6 +8309,318 @@
     const knownBosses = new Set(Object.keys(schedules).map(clean));
     return { button: open, syncFromStats, refreshPreferences, isKnownBoss: name => knownBosses.has(name) };
   }
+  // Keep refine level as part of mail identity, including when two stacks have the same name.
+  function mailSpec(item) {
+    return JSON.stringify([item.refine || 0, refineSpecKey(item)]);
+  }
+
+  function mailAttachments(rows, before, after) {
+    const needed = new Map(), previous = new Map(before.map(item => [item.uid, item]));
+    for (const row of rows) needed.set(row.spec, (needed.get(row.spec) || 0) + row.qty);
+    const attachments = [];
+    for (const item of after) {
+      const spec = mailSpec(item);
+      if (!needed.has(spec)) continue;
+      const old = previous.get(item.uid);
+      if (old && mailSpec(old) !== spec) throw Error('背包物品規格變動，請核對已領物品');
+      const gain = item.qty - (old?.qty || 0);
+      if (!gain) continue;
+      if (!Number.isSafeInteger(gain) || gain < 0 || gain > needed.get(spec) || item.locked || item.bound)
+        throw Error('無法唯一確認領出數量，請核對背包');
+      needed.set(spec, needed.get(spec) - gain);
+      attachments.push({uid:item.uid, qty:gain});
+    }
+    if ([...needed.values()].some(Boolean) || !attachments.length) throw Error('領出物品尚未完整入帳');
+    return attachments;
+  }
+
+  function mailSelection(li, batch) {
+    const field = li.closest('fieldset');
+    const grid=li.closest('[role="group"][aria-label="倉庫"]');
+    let entries;
+    if(grid){
+      const props=getCommittedProps(grid,p=>p.label==='倉庫' && Array.isArray(p.rows) && isPlainRecord(p.picked));
+      if(!props || props.disabled)throw Error('目前無法操作倉庫');
+      const infos=[...grid.querySelectorAll('button[aria-label$="的物品資訊"]')].filter(visible);
+      entries=(batch?Object.entries(props.picked):[[warehouseFavoriteRow(li.querySelector('button[aria-label$="的物品資訊"]'))?.sid,1]]).map(([key,qty])=>{
+        const info=infos.find(el=>String(warehouseFavoriteRow(el)?.sid)===String(key));
+        if(!info)throw Error('其他分類仍有勾選，請先清除');
+        return {row:info.parentElement,qty};
+      });
+    }else{
+      const checked=[...field.querySelectorAll(':scope > ul > li input[type="checkbox"]:checked')];
+      if(batch && (!checked.length || checked.some(box=>!visible(box.closest('li'))) ||
+        !['直接賣掉','取出','領出'].some(action=>warehouseTotal(field,action)===checked.length)))
+        throw Error('請先清除其他分類的勾選，再選擇要寄送的物品');
+      entries=(batch?checked.map(box=>box.closest('li')):[li]).map(row=>{
+        const input=row.querySelector('input[type="number"]');
+        return {row,qty:batch && input?Number(input.value):batch?null:1};
+      });
+    }
+    if(!entries.length)throw Error('請先勾選物品');
+    return entries.map(({row,qty})=>mailRow(row,qty,grid,field));
+  }
+
+  function mailRow(row,qty,grid,field) {
+    const info=row.querySelector('button[aria-label$="的物品資訊"]');
+    const name=clean(info?.getAttribute('aria-label')?.replace(/的物品資訊$/,''));
+    const identity=()=>info && warehouseFavoriteRow(info);
+    const sid=positiveId(identity()?.sid ?? getReactFiber(row)?.key), id=Number(identity()?.id ?? warehouseItemId(row));
+    const verify = () => {
+      if (!visible(row) || !sid || !id || !name || positiveId(identity()?.sid ?? getReactFiber(row)?.key)!==sid ||
+          Number(identity()?.id ?? warehouseItemId(row))!==id) throw Error('倉庫列已變動，請重新選取');
+      const reason = getLockReason(id,name,clean(row.textContent),row,grid || hasWarehouseGuard(field));
+      if(reason) throw Error(name+'：'+reason);
+    };
+    verify();
+    return {sid,id,name,verify,qty};
+  }
+
+  let warehouseMailBusy=false;
+  async function showWarehouseMail(li,batch) {
+    if (hasActiveOperation() || document.querySelector('[data-roi-mail]')) return;
+    const actor=positiveId(state.activeCharId), epoch=refineIdentityEpoch, rows=mailSelection(li,batch);
+    const check=()=>{
+      if(!actor || actor!==positiveId(state.activeCharId) || epoch!==refineIdentityEpoch || document.hidden)
+        throw Error('角色或頁面已切換');
+    };
+    check();
+    const path='/api/characters/'+actor;
+    const read=()=>partyApiJson(path+'?deferCatchup=1');
+    const load=async()=> {
+      const [view,{storage},mail,pack,{guard}]=await Promise.all([read(),partyApiJson('/api/storage'),partyApiJson(path+'/mail'),loadLootPack(),partyApiJson('/api/account/item-guard')]);
+      check();
+      const townFee=storage?.fees?.[view.snapshot?.mapId];
+      if (!isPlainRecord(guard) || (guard.lock!=null && !Array.isArray(guard.lock)) || +view.characterId!==actor || !Number.isSafeInteger(view.commandRevision) || !Number.isSafeInteger(townFee) || townFee<0 ||
+          !Number.isSafeInteger(mail.fee) || mail.fee<0 || !positiveId(mail.maxItems)) throw Error('無法確認城鎮、倉庫或寄送費用');
+      return {view,storage,mail,pack,townFee,guard};
+    };
+    const dlg=document.createElement('dialog');
+    dlg.dataset.roiMail='';
+    const status=element('p','正在讀取倉庫與寄送規則'), close=element('button','關閉');
+    status.setAttribute('role','status');
+    const body=element('div'), footer=element('footer'), title=element('strong','倉庫寄送');
+    dlg.setAttribute('aria-label','倉庫寄送');
+    let running=false, stop=false;
+    close.onclick=()=>{if(running){stop=true;status.textContent='等待目前操作結束';}else dlg.close();};
+    dlg.oncancel=e=>{if(running){e.preventDefault();close.click();}};
+    dlg.onclose=()=>{dlg.remove();refreshNativeWarehouseIfNeeded();};
+    footer.append(close);dlg.append(title,body,status,footer);document.body.append(dlg);dlg.showModal();
+    try {
+      const initial=await load();
+      if(!dlg.open)return;
+      const {view,mail,townFee}=initial;
+      const validateStack=(row,data)=>{
+        const item=data.storage.items.find(x=>x.sid===row.sid), def=data.pack.items.get(row.id);
+        if(data.guard.lock?.includes(row.id) || !item || item.itemId!==row.id || !def || def.noTrade || item.locked || item.bound ||
+            !positiveId(item.qty) || (row.spec && row.spec!==mailSpec(item))) throw Error(row.name+' 無法寄送或庫存已變動');
+        return item;
+      };
+      const key='roi-mail-recipients:'+actor;
+      const recent=()=>{const saved=GM_getValue(key,[]);return Array.isArray(saved)?saved.filter(n=>typeof n==='string' && n.length<=40).slice(0,8):[];};
+      const to=document.createElement('input');to.placeholder='收件角色全名（互為好友）';to.maxLength=40;
+      const friends=element('select'), contactLabel=element('label','選擇好友 '), manual=element('label','收件角色 ');
+      friends.append(element('option','請選擇好友'));friends.options[0].value='';
+      const list=element('ul'), send=element('button','核對並寄送'), review=element('div'), back=element('button','返回修改');
+      const editor=element('div');
+      contactLabel.append(friends);manual.append(to);editor.append(contactLabel,manual,list);body.append(editor,review);
+      back.hidden=true;review.hidden=true;
+      friends.onchange=()=>{to.value=friends.value;};
+      to.oninput=()=>{friends.value=to.value;};
+      void partyApiJson(path+'/social').then(data=>{
+        check();if(!dlg.open)return;
+        const names=[...new Set((Array.isArray(data?.friends)?data.friends:[]).filter(f=>f.mutual===true && typeof f.name==='string').map(f=>f.name))];
+        const history=recent();
+        const ordered=[...history.filter(n=>names.includes(n)),...names.filter(n=>!history.includes(n)).sort((a,b)=>a.localeCompare(b,'zh-Hant'))];
+        for(const name of ordered){const option=element('option',name);option.value=name;friends.append(option);}
+        if(!ordered.length) friends.options[0].text='沒有互為好友的角色，可手動輸入';
+      }).catch(()=>{friends.options[0].text='好友清單暫時無法讀取，可手動輸入';});
+      back.onclick=()=>{review.hidden=back.hidden=true;editor.hidden=false;send.textContent='核對並寄送';};
+      const limit=Number(mail.maxItems);
+      const picker=element('select'), pickerLabel=element('label','加選同頁倉庫物品 ');
+      pickerLabel.append(picker);editor.insertBefore(pickerLabel,list);
+      const choices=new Map();
+      const grid=li.closest('[role="group"][aria-label="倉庫"]');
+      const field=li.closest('fieldset');
+      const candidates=grid
+        ? [...grid.querySelectorAll('button[aria-label$="的物品資訊"]')].map(info=>info.parentElement)
+        : field.querySelectorAll(':scope > ul > li');
+      const stacks=new Map(initial.storage.items.map(item=>[item.sid,item]));
+      const eligible=(row,item,data)=>item && item.itemId===row.id && data.pack.items.has(row.id) &&
+        !data.pack.items.get(row.id).noTrade && !item.locked && !item.bound && !data.guard.lock?.includes(row.id) && positiveId(item.qty);
+      for(const candidate of candidates){
+        if(!visible(candidate))continue;
+        try{
+          const row=mailRow(candidate,1,grid,field);
+          const item=stacks.get(row.sid);
+          if(eligible(row,item,initial)) choices.set(row.sid,row);
+        }catch{ /* 排除隱藏、受保護或無法辨識的物品列。 */ }
+      }
+      function updateSelection(){
+        const selected=new Set(rows.map(r=>r.sid));
+        picker.replaceChildren(element('option','選擇要加入的物品'));
+        picker.options[0].value='';
+        for(const [sid,row] of choices){
+          if(selected.has(sid))continue;
+          const item=stacks.get(sid);
+          const option=element('option',row.name+'（庫存 '+item.qty+'，倉位 #'+sid+'）');
+          option.value=String(sid);picker.append(option);
+        }
+        picker.disabled=picker.length===1 || (!batch && rows.length>=limit);
+        send.disabled=!rows.length;
+        const letters=Math.ceil(rows.length/limit);
+        status.textContent='已選 '+rows.length+' 項，每封上限 '+limit+' 項 · '+letters+' 封，共 '+letters*(mail.fee+2*townFee)+' Zeny';
+      }
+      picker.onchange=()=>{
+        const row=choices.get(Number(picker.value));
+        if(!row || rows.some(r=>r.sid===row.sid) || (!batch && rows.length>=limit))return;
+        try{
+          check();row.verify();row.qty=1;appendRow(row);rows.push(row);updateSelection();
+        }catch(error){status.textContent=error.message;}
+      };
+      function appendRow(row){
+        const item=validateStack(row,initial);row.spec=mailSpec(item);row.qty??=item.qty;
+        const entry=element('li',row.name+' × ');
+        const units=document.createElement('input');units.type='number';units.min='1';units.max=String(item.qty);units.value=String(row.qty);units.style.width='6em';
+        const all=element('button','整疊');all.onclick=()=>{units.value=String(item.qty);};entry.append(units,all);const remove=element('button','移除');
+        remove.onclick=()=>{
+          const index=rows.indexOf(row);
+          if(index<0)return;
+          rows.splice(index,1);entry.remove();updateSelection();
+        };
+        entry.append(remove);list.append(entry);row.units=units;
+      }
+      for(const row of rows)appendRow(row);
+      footer.prepend(back,send);updateSelection();
+      send.onclick=async()=>{
+        if(running || hasActiveOperation() || !rows.length)return;
+        const letters=Math.ceil(rows.length/limit), cost=letters*(mail.fee+2*townFee);
+        let sent=0,phase='尚未領倉',started=false;
+        try {
+          check();const dest=to.value.trim();
+          if(!dest || state.chars.some(c=>c.name===dest))throw Error('請輸入不同帳號且互為好友的角色');
+          for(const r of rows){r.qty=r.units.valueAsNumber;r.verify();if(!positiveId(r.qty)||r.qty>Number(r.units.max))throw Error('數量超出庫存');}
+          if(review.hidden){
+            review.replaceChildren(element('strong','寄給「'+dest+'」'),...rows.map(r=>element('div',r.name+' × '+r.qty)),
+              element('p',letters+' 封，共 '+cost+' Zeny。寄出後無法撤回。'));
+            editor.hidden=true;review.hidden=back.hidden=false;send.textContent='確認寄出';return;
+          }
+          running=warehouseMailBusy=true;
+          for(const el of dlg.querySelectorAll('input,select,button'))el.disabled=el!==close;
+          close.textContent='停止後續寄送';
+          const guard=()=>{check();if(stop)throw Error('已手動停止');};
+          const chunks=[];
+          for(let i=0;i<rows.length;i+=limit)chunks.push(rows.slice(i,i+limit));
+          for(const chunk of chunks){
+            guard();const data=await load();guard();
+            const s=data.view.snapshot;
+            if(s.mapId!==view.snapshot.mapId || data.townFee!==townFee || data.mail.fee!==mail.fee || data.mail.maxItems!==mail.maxItems ||
+                !(s.character.zeny>=(letters-sent)*(mail.fee+2*townFee)))throw Error('地圖、費用或餘額已變動');
+            let weight=0;
+            for(const r of chunk){
+              if(getLockReason(r.id,r.name,r.name,null,true))throw Error(r.name+' 目前受到保護');
+              const item=validateStack(r,data),w=data.pack.items.get(r.id).weight;
+              if(item.qty<r.qty || !Number.isFinite(w)||w<0)throw Error('庫存或負重資料不足');
+              weight+=w*r.qty;
+            }
+            if(!(s.weight+weight<s.derived?.weightMax*0.9) || s.inventory.length+chunk.length>100)throw Error('背包剩餘格數或負重不足，請減少寄送數量');
+            phase='領倉已送出，請核對背包';started=true;
+            const withdrawal=await partyCommand(actor,{type:'storageWithdraw',items:chunk.map(r=>({sid:r.sid,qty:r.qty}))},data.view.commandRevision);
+            phase='已領未寄';guard();
+            const next=withdrawal.view;
+            if(+next?.characterId!==actor || next.snapshot?.mapId!==s.mapId || !Number.isSafeInteger(next.commandRevision))throw Error('缺少領倉確認快照');
+            const attachments=mailAttachments(chunk,s.inventory,next.snapshot.inventory);
+            if(attachments.some(a=>!((typeof a.uid==='string' && a.uid.length>0) || positiveId(a.uid))) || attachments.length>limit || attachments.some(a=>Object.values(next.snapshot.equipment||{}).includes(a.uid)))throw Error('附件超過上限或已穿戴');
+            guard();phase='寄件已送出，請核對寄件匣';
+            await partyCommand(actor,{type:'mailSend',to:dest,note:'',items:attachments},next.commandRevision);
+            sent++;phase='本封已寄出';status.textContent='已寄 '+sent+' / '+letters+' 封';
+            if(sent===1)GM_setValue(key,[dest,...recent().filter(n=>n!==dest)].slice(0,8));
+          }
+        }catch(error){
+          const names=items=>items.map(r=>r.name+' ×'+r.qty).join('、');
+          const done=rows.slice(0,sent*limit), current=rows.slice(sent*limit,(sent+1)*limit);
+          const remaining=rows.slice((sent+1)*limit);
+          status.textContent=['已寄 '+sent+' 封'+(done.length?'（'+names(done)+'）':''),
+            phase+(current.length?'：'+names(current):''),remaining.length?'尚未處理：'+names(remaining):'',error.message].filter(Boolean).join(' · ');
+        }
+        finally{if(running){running=warehouseMailBusy=false;close.textContent='關閉';if(!started)for(const el of dlg.querySelectorAll('input,select,button'))el.disabled=false;}}
+      };
+    } catch(error){status.textContent=error.message;}
+  }
+  let itemContextMenu=null;
+  function closeItemContextMenu() {
+    itemContextMenu?.remove();itemContextMenu=null;
+  }
+  document.addEventListener('contextmenu', event=>{
+    closeItemContextMenu();
+    const target=event.target;
+    if(state.itemMenu === false || !(target instanceof Element) || event.shiftKey || event.defaultPrevented ||
+       target.closest('input:not([type=checkbox]),select,textarea,[contenteditable=true],dialog'))return;
+    const infoSelector='button[aria-label$="的物品資訊"]';
+    const grid=target.closest('[role="group"][aria-label="倉庫"]');
+    let tile=target;
+    while(grid && tile && tile!==grid && !tile.querySelector(infoSelector))tile=tile.parentElement;
+    const row=(grid && tile!==grid && tile) || target.closest('[data-rkey],[data-ro-hover-id],li,tr') ||
+      target.closest(infoSelector)?.parentElement || target.closest('img[src*="/client/item/"]');
+    if(!row || !visible(row))return;
+    const listing=row.dataset.rkey && mktKeyMap.get(row.dataset.rkey);
+    const info=row.matches(infoSelector)?row:row.querySelector(infoSelector);
+    const images=row.matches('img')?[row]:[...row.querySelectorAll('img[src*="/client/item/"]')];
+    const ids=new Set(images.map(img=>positiveId(img.getAttribute('src')?.match(/\/client\/item\/(\d+)\.png/)?.[1])).filter(Boolean));
+    if(ids.size>1 && !listing)return;
+    const id=positiveId((grid && info && warehouseFavoriteRow(info)?.id) || listing?.id || row.dataset.roHoverId || [...ids][0] || (row.matches('li') && warehouseItemId(row)));
+    const name=clean(listing?.name || info?.getAttribute('aria-label')?.replace(/的物品資訊$/,'') ||
+      row.dataset.roHoverName || ITEM_NAME_CACHE.get(id));
+    if(!id && !info)return;
+    const menu=element('div');menu.setAttribute('role','menu');menu.setAttribute('aria-label',name || '物品操作');
+    menu.style.cssText='position:fixed;z-index:2147483647;display:grid;gap:3px;padding:5px;max-width:95vw;max-height:90vh;overflow:auto;background:var(--roi-panel,#232735);color:var(--roi-text,#fff);border:1px solid var(--roi-edge,#555);border-radius:5px';
+    const epoch=refineIdentityEpoch, actor=state.activeCharId, rowKey=getReactFiber(row)?.key;
+    const add=(label,fn)=>{
+      const b=element('button',label);b.type='button';b.className='xp-btn small';b.setAttribute('role','menuitem');
+      b.onclick=async()=>{closeItemContextMenu();if(!visible(row) || epoch!==refineIdentityEpoch || actor!==state.activeCharId ||
+          getReactFiber(row)?.key!==rowKey || (info && !row.contains(info)))return;
+        try{await fn();}catch(error){alert(error.message);}};
+      menu.append(b);
+    };
+    const field=row.closest('fieldset'),warehouse=grid || row.matches('li') && /^倉庫(?:\s*[（(]|$)/.test(clean(field?.querySelector(':scope > legend')?.textContent));
+    if(state.menuMail !== false && warehouse && id){
+      add('寄送「'+(name||'#'+id)+'」給…',()=>showWarehouseMail(row,false));
+      const n=grid?Object.keys(getCommittedProps(grid,p=>p.label==='倉庫' && isPlainRecord(p.picked))?.picked || {}).length:field.querySelectorAll(':scope > ul > li input[type=checkbox]:checked').length;
+      if(n)add('寄送已勾選的 '+n+' 項給…',()=>showWarehouseMail(row,true));
+    }
+    const action=(control,label)=>{if(control && !control.disabled && visible(control))add(label,()=>{if(control.isConnected && !control.disabled && row.contains(control))control.click();});};
+    const search=row.querySelector('[data-roi-wh-pin-search],[data-roi-price-search],[data-act=find]');
+    if(state.menuSearch !== false && search)action(search,'跨城查同款');
+    else if(state.menuSearch !== false && name){
+      const marketTab=[...document.querySelectorAll('nav[aria-label="主選單"] button')].find(b=>clean(b.textContent)==='攤位');
+      if(marketTab || findTownSearchUI(true))add('跨城查同款',async()=>{
+        if(!findTownSearchUI(true)){
+          marketTab.click();
+          await waitForUi(()=>findTownSearchUI(true),{timeout:3000,shouldAbort:()=>document.hidden || epoch!==refineIdentityEpoch});
+        }
+        if(epoch===refineIdentityEpoch && !document.hidden)await triggerNativeTownSearch(name,true);
+      });
+    }
+    const fav=row.querySelector('[data-roi-quick-favorite],[data-act=fav]');
+    if(state.menuFavorite !== false) action(fav,fav?.title || (fav?.textContent==='★'?'取消收藏':'加入收藏'));
+    if(state.menuBox !== false) action(row.querySelector('[data-roi-wh-open-box]'),'開箱');
+    if(state.menuHammer !== false) action(row.querySelector('[data-roi-hammer]'),'用神工匠精練');
+    const box=row.querySelector('input[type=checkbox]');
+    if(state.menuBatch !== false && box && !box.disabled && /^(交易 |放入 |選擇 )/.test(box.getAttribute('aria-label')||'')) {
+      add(box.checked?'取消勾選同種物品':'勾選同種物品',()=>box.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,ctrlKey:true})));
+    }
+    if(state.menuCopy !== false && name)add('複製名稱',()=>navigator.clipboard.writeText(name));
+    if(state.menuCopy !== false && id)add('複製道具 ID',()=>navigator.clipboard.writeText(String(id)));
+    if(!menu.childElementCount)return;
+    event.preventDefault();document.body.append(menu);itemContextMenu=menu;
+    menu.style.left=Math.max(0,Math.min(event.clientX,innerWidth-menu.offsetWidth))+'px';
+    menu.style.top=Math.max(0,Math.min(event.clientY,innerHeight-menu.offsetHeight))+'px';
+    menu.firstElementChild.focus({preventScroll:true});
+  });
+  document.addEventListener('pointerdown',e=>{if(itemContextMenu && !itemContextMenu.contains(e.target))closeItemContextMenu();},true);
+  document.addEventListener('keydown',e=>{if(e.key==='Escape' && itemContextMenu){e.preventDefault();closeItemContextMenu();}},true);
+  window.addEventListener('resize',closeItemContextMenu);
+  window.addEventListener('pagehide',closeItemContextMenu);
 
   let mvpRadar;
   if (!location.pathname.startsWith('/info')) {
