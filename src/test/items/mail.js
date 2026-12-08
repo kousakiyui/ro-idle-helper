@@ -93,7 +93,7 @@
     let running=false, stop=false;
     close.onclick=()=>{if(running){stop=true;status.textContent='等待目前操作結束';}else dlg.close();};
     dlg.oncancel=e=>{if(running){e.preventDefault();close.click();}};
-    dlg.onclose=()=>dlg.remove();
+    dlg.onclose=()=>{dlg.remove();refreshNativeWarehouseIfNeeded();};
     footer.append(close);dlg.append(title,body,status,footer);document.body.append(dlg);dlg.showModal();
     try {
       const initial=await load();

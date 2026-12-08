@@ -87,6 +87,7 @@
   let lastRouterAt = 0;
   function runPageRouter() {
     lastRouterAt = Date.now();
+    refreshNativeWarehouseIfNeeded();
     readFiberForUi(refreshRareHelper);
     const refreshAnnotations = !document.hidden || hasActiveOperation();
     if (refreshAnnotations && document.querySelector('table.xp-table')) alignAndColorizeNativeMarkets();

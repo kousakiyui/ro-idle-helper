@@ -195,6 +195,34 @@
     return items;
   }
 
+  // 背景指令直接呼叫 API；遊戲另有自己的倉庫快取，需由原生唯讀按鈕重讀。
+  let pendingWarehouseRefresh = null;
+  function markWarehouseChanged(actor, epoch) {
+    if (actor !== Number(state.activeCharId) || epoch !== refineIdentityEpoch) return;
+    pendingWarehouseRefresh = { actor, epoch };
+    queueMicrotask(refreshNativeWarehouseIfNeeded);
+  }
+  function refreshNativeWarehouseIfNeeded() {
+    const pending = pendingWarehouseRefresh;
+    if (!pending) return;
+    if (pending.actor !== Number(state.activeCharId) || pending.epoch !== refineIdentityEpoch) {
+      pendingWarehouseRefresh = null;
+      return;
+    }
+    if (document.hidden || document.querySelector('dialog[open]')) return;
+    const classic = [...document.querySelectorAll('fieldset > legend')].filter(legend =>
+      /^倉庫(?:\s*[（(]|$)/.test(clean(legend.textContent))).map(legend => legend.parentElement);
+    const grids = [...document.querySelectorAll('[role="group"][aria-label="倉庫"]')].map(grid => grid.parentElement);
+    for (const panel of [...classic, ...grids]) {
+      const refresh = [...panel.querySelectorAll('button')].find(button =>
+        clean(button.textContent) === '重新整理' && visible(button) && !button.disabled &&
+        [...button.parentElement.children].some(peer => peer.tagName === 'BUTTON' && /^(?:取出|領出)\s*\d+\s*項/.test(clean(peer.textContent))));
+      if (!refresh) continue;
+      pendingWarehouseRefresh = null;
+      refresh.click();
+      return;
+    }
+  }
   let whSearchBusy = false;
   const warehouseRowSignatures = new WeakMap();
   function showWarehouseGuardNotice(field) {

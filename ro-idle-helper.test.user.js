@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.6.1.3
+// @version      3.6.1.4
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -1610,6 +1610,34 @@
     return items;
   }
 
+  // 背景指令直接呼叫 API；遊戲另有自己的倉庫快取，需由原生唯讀按鈕重讀。
+  let pendingWarehouseRefresh = null;
+  function markWarehouseChanged(actor, epoch) {
+    if (actor !== Number(state.activeCharId) || epoch !== refineIdentityEpoch) return;
+    pendingWarehouseRefresh = { actor, epoch };
+    queueMicrotask(refreshNativeWarehouseIfNeeded);
+  }
+  function refreshNativeWarehouseIfNeeded() {
+    const pending = pendingWarehouseRefresh;
+    if (!pending) return;
+    if (pending.actor !== Number(state.activeCharId) || pending.epoch !== refineIdentityEpoch) {
+      pendingWarehouseRefresh = null;
+      return;
+    }
+    if (document.hidden || document.querySelector('dialog[open]')) return;
+    const classic = [...document.querySelectorAll('fieldset > legend')].filter(legend =>
+      /^倉庫(?:\s*[（(]|$)/.test(clean(legend.textContent))).map(legend => legend.parentElement);
+    const grids = [...document.querySelectorAll('[role="group"][aria-label="倉庫"]')].map(grid => grid.parentElement);
+    for (const panel of [...classic, ...grids]) {
+      const refresh = [...panel.querySelectorAll('button')].find(button =>
+        clean(button.textContent) === '重新整理' && visible(button) && !button.disabled &&
+        [...button.parentElement.children].some(peer => peer.tagName === 'BUTTON' && /^(?:取出|領出)\s*\d+\s*項/.test(clean(peer.textContent))));
+      if (!refresh) continue;
+      pendingWarehouseRefresh = null;
+      refresh.click();
+      return;
+    }
+  }
   let whSearchBusy = false;
   const warehouseRowSignatures = new WeakMap();
   function showWarehouseGuardNotice(field) {
@@ -5395,7 +5423,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.1.3 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.1.4 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -6336,10 +6364,12 @@
   }
   async function partyCommand(id, command, expectedCommandRevision) {
     if (!Number.isSafeInteger(id) || id <= 0) throw new PartyMoveError('角色編號不正確');
+    const epoch = refineIdentityEpoch;
     const body = await partyApiJson(`/api/characters/${id}/commands`, { method: 'POST',
       headers: { 'content-type': 'application/json', 'x-ro-client': '1' },
       body: JSON.stringify({ commandId: partyCommandId(), command, expectedCommandRevision }) });
     if (body?.ok !== true) throw new PartyMoveError('伺服器沒有確認這個指令', 200, 'NOT_OK');
+    if (command.type === 'storageWithdraw' || command.type === 'storageDeposit') markWarehouseChanged(id, epoch);
     pageNet.events.dispatchEvent(new Event('kick'));
     return body;
   }
@@ -6610,6 +6640,7 @@
   let lastRouterAt = 0;
   function runPageRouter() {
     lastRouterAt = Date.now();
+    refreshNativeWarehouseIfNeeded();
     readFiberForUi(refreshRareHelper);
     const refreshAnnotations = !document.hidden || hasActiveOperation();
     if (refreshAnnotations && document.querySelector('table.xp-table')) alignAndColorizeNativeMarkets();
@@ -8373,7 +8404,7 @@
     let running=false, stop=false;
     close.onclick=()=>{if(running){stop=true;status.textContent='等待目前操作結束';}else dlg.close();};
     dlg.oncancel=e=>{if(running){e.preventDefault();close.click();}};
-    dlg.onclose=()=>dlg.remove();
+    dlg.onclose=()=>{dlg.remove();refreshNativeWarehouseIfNeeded();};
     footer.append(close);dlg.append(title,body,status,footer);document.body.append(dlg);dlg.showModal();
     try {
       const initial=await load();

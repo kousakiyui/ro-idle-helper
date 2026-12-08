@@ -81,4 +81,31 @@ async function run(scenario){
     else {assert.equal(calls.length,4);assert.deepEqual(JSON.parse(JSON.stringify(sent[1].items)),[{uid:10,qty:1}]);}
   }finally{w.close();}
 }
-(async()=>{for(const s of ['add','single','batch','hidden','switch','cancel','timeout','partial','modern'])await run(s);console.log('PASS 右鍵範圍、單件與批量分封、異規格、合併堆疊、取消、隱藏勾選、切角與不明結果不重送');})().catch(e=>{console.error(e);process.exitCode=1;});
+async function verifyWarehouseRefresh(){
+  const w=new JSDOM('<button id="other">重新整理</button>',{runScripts:'outside-only',pretendToBeVisual:true}).window;
+  const d=w.document;
+  try {
+    const code=source.slice(source.indexOf('  let pendingWarehouseRefresh'),source.indexOf('  let whSearchBusy'));
+    Object.assign(w,{state:{activeCharId:1},refineIdentityEpoch:4,visible:b=>b.isConnected,clean:v=>v.trim()});
+    w.eval(code+';window.changed=markWarehouseChanged;window.route=refreshNativeWarehouseIfNeeded;');
+    let updates=0;
+    d.querySelector('#other').onclick=()=>assert.fail('不可刷新其他面板');
+    for(const modern of [false,true]){
+      const panel=d.createElement(modern?'div':'fieldset');
+      panel.innerHTML=(modern?'<div role="group" aria-label="倉庫"></div>':'<legend>倉庫（3 格）</legend>')+
+        '<div><button>取出 0 項</button><button>重新整理</button></div>';
+      d.body.append(panel);
+      panel.lastChild.lastChild.onclick=()=>updates++;
+      const dialog=d.createElement('dialog');dialog.open=true;d.body.append(dialog);
+      const before=updates;
+      w.changed(1,4);w.changed(1,4);await Promise.resolve();
+      assert.equal(updates,before);
+      dialog.remove();w.route();w.route();
+      assert.equal(updates,before+1);
+      w.changed(1,4);w.refineIdentityEpoch++;await Promise.resolve();
+      assert.equal(updates,before+1);
+      w.refineIdentityEpoch=4;panel.remove();
+    }
+  }finally{w.close();}
+}
+(async()=>{await verifyWarehouseRefresh();for(const s of ['add','single','batch','hidden','switch','cancel','timeout','partial','modern'])await run(s);console.log('PASS 右鍵範圍、單件與批量分封、異規格、合併堆疊、取消、隱藏勾選、切角與不明結果不重送');})().catch(e=>{console.error(e);process.exitCode=1;});

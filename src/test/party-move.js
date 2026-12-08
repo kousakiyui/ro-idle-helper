@@ -243,10 +243,12 @@
   }
   async function partyCommand(id, command, expectedCommandRevision) {
     if (!Number.isSafeInteger(id) || id <= 0) throw new PartyMoveError('角色編號不正確');
+    const epoch = refineIdentityEpoch;
     const body = await partyApiJson(`/api/characters/${id}/commands`, { method: 'POST',
       headers: { 'content-type': 'application/json', 'x-ro-client': '1' },
       body: JSON.stringify({ commandId: partyCommandId(), command, expectedCommandRevision }) });
     if (body?.ok !== true) throw new PartyMoveError('伺服器沒有確認這個指令', 200, 'NOT_OK');
+    if (command.type === 'storageWithdraw' || command.type === 'storageDeposit') markWarehouseChanged(id, epoch);
     pageNet.events.dispatchEvent(new Event('kick'));
     return body;
   }
