@@ -44,6 +44,52 @@
     if (Object.hasOwn(state.whPins, selected)) select.value = selected;
   }
 
+  document.addEventListener('change', event => {
+    const pane = document.querySelector('#pane-cfg.active');
+    if (pane && !pane.contains(event.target)) queueMicrotask(syncHudSettings);
+  });
+  function mirrorTarget(input) {
+    const selector = input.dataset.roMirror;
+    if (selector === '#roi-mkt-favorites') return mktPanel.querySelector(selector);
+    if (selector.startsWith('[data-ro-rotation-target=')) return document.querySelector(selector);
+    const controls = [...document.querySelectorAll(selector)];
+    return controls.find(visible) || controls.find(el => !el.closest('[hidden]'));
+  }
+
+  function syncMirroredSettings(pane) {
+    const rotationOptions = pane.querySelector('[data-ro-rotation-options]');
+    if (rotationOptions?.open && !rotationOptions.querySelector('label')) {
+      for (const target of document.querySelectorAll('[data-ro-rotation-target]')) {
+        const label = element('label'), input = document.createElement('input');
+        input.type = 'checkbox';
+        input.dataset.roMirror = '[data-ro-rotation-target="' + target.dataset.roRotationTarget + '"]';
+        label.append(input, target.parentElement.textContent);
+        rotationOptions.append(label);
+      }
+    }
+    if (rotationOptions) rotationOptions.hidden = state.rotationEntry === false;
+    const owner = pane.querySelector('[data-ro-refine-owner]');
+    const caption = '目前角色：' + state.activeCharName + '（開啟背包後可調整）';
+    const idleOwner = pane.querySelector('[data-ro-idle-owner]');
+    const idleCaption = '目前角色：' + state.activeCharName + '（開啟對應掛機設定後可調整）';
+    if (idleOwner.textContent !== idleCaption) idleOwner.textContent = idleCaption;
+    if (owner.textContent !== caption) owner.textContent = caption;
+    for (const input of pane.querySelectorAll('[data-ro-mirror]')) {
+      const original = mirrorTarget(input);
+      const panel = original?.closest('[data-roi-supply]');
+      const unavailable = !original || original.disabled || (!original?.dataset.roRotationTarget && input.dataset.roMirror !== '#roi-mkt-favorites' && !!original.closest('[hidden]')) ||
+        !!panel && (panel.dataset.actor !== String(state.activeCharId) || !!supplySession);
+      input.disabled = unavailable;
+      if (input.tagName === 'SELECT') {
+        const options = original ? [...original.options] : [];
+        if (input.length !== options.length || options.some((o,i) => o.value !== input.options[i].value || o.text !== input.options[i].text || o.disabled !== input.options[i].disabled))
+          input.replaceChildren(...options.map(o => o.cloneNode(true)));
+        input.value = original?.value ?? '';
+      } else input.checked = !!original?.checked;
+    }
+    for (const key of ['refineMaster','smithEntry']) pane.querySelector('[data-ro-pref="'+key+'"]').disabled = !!supplySession;
+    pane.querySelector('[data-ro-pref="boxDeposit"]').disabled = !!document.querySelector('[data-box-autodeposit]:disabled');
+  }
   function syncHudSettings() {
     const pane = document.querySelector('#pane-cfg.active');
     if (!pane) return;
@@ -63,6 +109,7 @@
     }
     orderHudRows(metricSettings, rows.sort((a, b) =>
       (positions.get(a.dataset.roMetricSetting) ?? Infinity) - (positions.get(b.dataset.roMetricSetting) ?? Infinity)));
+    syncMirroredSettings(pane);
     syncOldPins(pane);
     pane.querySelector('#c-price-lock').checked = priceOptions.enabled;
     const priceThreshold = pane.querySelector('#c-price-threshold');
@@ -245,7 +292,9 @@
       [data-ro-metric-setting], #roi-char-filters { display:flex; align-items:center; gap:6px; }
       [data-ro-metric-setting] label { flex:1; min-width:0; }
       #roi-char-filters { flex-wrap:wrap; margin-bottom:8px; font-size:11.5px; color:var(--roi-muted); }
-      #pane-cfg fieldset { min-inline-size:0; margin:0 0 8px; display:grid; gap:6px; }
+      #pane-cfg > details { min-inline-size:0; margin:0 0 6px; }
+      #pane-cfg > details[open] > label, #pane-cfg [data-ro-rotation-options] label { margin-block:5px; }
+      #pane-cfg label:has([data-ro-mirror]:disabled) { opacity:.68; }
       #pane-cfg legend { color:var(--roi-title-text); font-weight:700; font-size:11.5px; padding:0 4px; }
       #pane-cfg label { display:flex; align-items:center; flex-wrap:wrap; gap:5px; font-size:11.5px; }
       #pane-cfg label > input { margin:0 3px 0 0; accent-color:var(--roi-info); }
@@ -296,6 +345,17 @@
       .roi-rf-status { padding:6px 9px; border-radius:6px; background:var(--roi-info-soft); border:1px solid color-mix(in srgb,var(--roi-info) 28%,var(--roi-edge-soft)); font-size:11.5px; color:var(--roi-info); line-height:1.4; }
       .roi-rf-status[data-state="error"] { background:var(--roi-danger-soft); border-color:color-mix(in srgb,var(--roi-danger) 38%,var(--roi-edge-soft)); color:var(--roi-danger); }
       .roi-rf-status:empty { display:none; }
+      dialog[data-roi-mail] { position:fixed; inset:0; margin:auto; width:min(92vw,460px); max-height:88vh; padding:14px; border:1px solid var(--roi-edge); border-radius:10px; background:var(--roi-panel); color:var(--roi-text); box-sizing:border-box; }
+      dialog[data-roi-mail][open] { display:flex; flex-direction:column; gap:10px; }
+      dialog[data-roi-mail]::backdrop { background:#10131b99; }
+      dialog[data-roi-mail] > div { overflow:auto; min-height:0; }
+      dialog[data-roi-mail] label { display:grid; gap:3px; margin-bottom:6px; }
+      dialog[data-roi-mail] ul { list-style:none; padding:0; }
+      dialog[data-roi-mail] li { padding:4px; border-bottom:1px solid var(--roi-edge); }
+      dialog[data-roi-mail] footer { display:flex; justify-content:flex-end; gap:6px; }
+      dialog[data-roi-mail] > p { margin:0; max-height:18vh; overflow:auto; }
+      #pane-cfg > details > summary { cursor:pointer; font-weight:bold; padding:3px; }
+      #pane-cfg > details[open] > summary { margin-bottom:6px; }
       #c-settings-status:not(:empty) { padding:5px 8px; margin-bottom:8px; border-radius:6px; background:var(--roi-warn-soft); border:1px solid color-mix(in srgb,var(--roi-warning) 35%,var(--roi-edge-soft)); font-size:11.5px; }
       [data-roi-hammer] { margin-left:6px; padding:1px 6px; font-size:11.5px; line-height:1.25; }
       [data-roi-refine-progress] { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border-top:1px solid var(--roi-edge); background:var(--roi-info-soft); font-size:11.5px; color:var(--roi-info); line-height:1.35; }
@@ -311,7 +371,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.1.1 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.1.2 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -359,15 +419,18 @@
           <div id="u-llist" style="max-height:190px;overflow:auto;">尚無撿取紀錄...</div>
         </div>
         <div class="ro-pane" id="pane-cfg">
-          <div data-roi-browser-menu hidden style="margin-bottom:8px;"></div>
-          <fieldset class="ro-box"><legend>顯示與通知</legend>
+
+          <details class="ro-box" data-ro-section="display"><summary>介面與提示</summary>
+            <div data-roi-browser-menu hidden style="margin-bottom:8px;"></div>
             <label><input type="checkbox" data-ro-pref="itemHover"> 背包與倉庫物品懸浮提示</label>
             <label><input type="checkbox" data-ro-pref="marketHover"> 攤位商品懸浮提示</label>
             <label><input type="checkbox" data-ro-pref="moneyColor"> 金額分色</label>
             <label><input type="checkbox" data-ro-pref="sound"> 音效</label>
             <label><input type="checkbox" data-ro-pref="notify"> 桌面通知</label>
-          </fieldset>
-          <fieldset class="ro-box"><legend>效率儀表盤欄位</legend>
+          <label><input type="checkbox" data-ro-pref="hudAutoYield"> 技能加點時儀表盤自動讓位</label>
+</details>
+          <details class="ro-box" data-ro-section="stats"><summary>戰鬥與分身統計</summary>
+            <label><input type="checkbox" data-ro-pref="stopAlerts"> 分身停機通知</label>
             <label>此分頁版型 <select id="c-hud-view" class="xp-input">${hudOptions(hudViewOptions)}</select></label>
             <label>此分頁欄數 <select id="c-hud-columns" class="xp-input">${hudOptions(hudColumnOptions)}</select></label>
             <label>數字格式 <select id="c-hud-number" class="xp-input">${hudOptions(hudNumberFormats)}</select></label>
@@ -379,8 +442,34 @@
                   <button type="button" class="roi-btn" style="padding:2px 7px;font-size:11px;" aria-label="${label}下移" data-ro-metric-move="1">↓</button>
                 </div>`).join('')}
             </div>
-          </fieldset>
-          <fieldset class="ro-box"><legend>倉庫</legend>
+          <label><input type="checkbox" data-ro-pref="charAttentionOnly"> 只看停止或異常</label>
+            <label><input type="checkbox" data-ro-pref="charAttentionFirst"> 停止或異常置頂</label>
+</details>
+          <details class="ro-box" data-ro-section="idle"><summary>掛機與怪物控制</summary><small data-ro-idle-owner></small>
+            <label><input type="checkbox" id="c-rare-sync"> 隨地圖同步必撿稀有掉落</label>
+            <label title="請先開啟該角色的道具與補給"><input type="checkbox" id="c-loot-sync"> 本角隨地圖自動設定戰利品（道具與補給開啟時）</label>
+          <label>消耗品 <select data-ro-mirror="#roi-loot-category-consumable"></select></label>
+            <label>裝備 <select data-ro-mirror="#roi-loot-category-equipment"></select></label>
+            <label>卡片 <select data-ro-mirror="#roi-loot-category-card"></select></label>
+            <label>其他 <select data-ro-mirror="#roi-loot-category-other"></select></label>
+            <label>本角怪物同步 <select data-ro-mirror="[data-roi-mon-mode]"></select></label>
+</details>
+          <details class="ro-box" data-ro-section="refine"><summary>背包與精煉</summary>
+            <label><input type="checkbox" data-ro-pref="smithEntry"> 顯示已學習的神工匠技能入口</label><label><input type="checkbox" data-ro-pref="refineMaster"> 顯示背包精煉大師與神工匠入口</label>
+            <small data-ro-refine-owner></small><label>精煉處理方式 <select data-ro-mirror="[data-roi-supply] [data-refine-mode]"></select></label>
+            <label>安全值以上用濃縮礦 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-rich]"></label>
+            <label>背景續煉 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-roi-refine-background]"></label>
+            <label>包含已穿戴 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-worn]"></label>
+            <label>包含綁定 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-bound]"></label>
+            <label>包含插卡 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-cards]"></label>
+            <label>包含鍛造 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-forged]"></label>
+            <label>神工匠技能模式 <select data-ro-mirror="[data-roi-supply] [data-mode]"></select></label>
+            <label>神工匠背景補料 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-restock]"></label>
+            <label>失敗繼續下一件 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-continue]"></label>
+</details>
+          <details class="ro-box" data-ro-section="warehouse"><summary>倉庫與搬運</summary>
+            <label><input type="checkbox" data-ro-pref="boxEntry"> 顯示連續開箱</label>
+            <label><input type="checkbox" data-ro-pref="boxDeposit"> 開箱後自動存倉</label>
             <details id="roi-old-pins" hidden><summary>舊版倉庫自選</summary>
               <p>展開遊戲內的物品詳情，按「☆ 收藏」即可加入官方 ★ 分頁。下列為舊助手的本機清單。</p>
               <label><input type="checkbox" data-ro-pref="whProtectPins"> 清倉時保護這份舊清單</label>
@@ -390,24 +479,47 @@
             <label><input type="checkbox" data-ro-pref="whAutoEquipCard"> 舊版倉庫自動保護卡片、精煉或有洞裝備（新版依遊戲保護設定）</label>
             <label><input type="checkbox" id="c-price-lock"> 掛牌價自動保護</label>
             <label>保護門檻 <input type="number" id="c-price-threshold" min="1" max="1000000000000" step="1" value="${priceOptions.threshold}"> Zeny</label>
-          </fieldset>
-          <fieldset class="ro-box"><legend>攤位</legend>
-            <label><input type="checkbox" data-ro-pref="mktUpperFold"> 收折手推車、開攤及紀錄</label>
-            <label><input type="checkbox" id="c-market-min"> 只顯示同規格最低價</label>
-          </fieldset>
-          <fieldset class="ro-box"><legend>掛機設定</legend>
-            <label><input type="checkbox" id="c-rare-sync"> 隨地圖同步必撿稀有掉落</label>
-            <label title="請先開啟該角色的道具與補給"><input type="checkbox" id="c-loot-sync"> 本角隨地圖自動設定戰利品（道具與補給開啟時）</label>
-          </fieldset>
-          <div id="c-settings-status" role="status" style="color:var(--roi-warning);"></div>
+          <label><input type="checkbox" data-ro-pref="whProtect"> 倉庫助手保護</label>
+            <label><input type="checkbox" data-ro-pref="quickFavorites"> 倉庫快捷收藏</label>
+            <label><input type="checkbox" data-ro-pref="cartShortcut"> Ctrl／⌘ 快捷移入手推車</label>
+
           <div style="font-weight:700;color:var(--roi-title-text);margin-bottom:4px;font-size:11.5px;">🔒 自訂倉庫貴重保護詞 (由你決定)</div>
           <textarea id="i-words" rows="2" placeholder="例：布里刊, 亡者遺物, 神之金屬, 鋁" style="width:100%;box-sizing:border-box;background:var(--roi-inset);color:var(--roi-text);border:1px solid var(--roi-edge);border-radius:6px;padding:6px 8px;font:inherit;font-size:11.5px;user-select:text;"></textarea>
           <button id="b-save-words" class="roi-btn roi-btn-primary" style="width:100%;margin:6px 0 8px;">💾 儲存自訂貴重詞並套用至倉庫</button>
-          <div style="display:flex;gap:6px;">
+</details>
+          <details class="ro-box" data-ro-section="market"><summary>攤位與查價</summary>
+            <label><input type="checkbox" data-ro-pref="marketCategories"> 顯示商品分類與比價</label>
+            <label><input type="checkbox" data-ro-pref="townScroll"> 跨城查價結果超過五筆時捲動</label>
+            <label><input type="checkbox" data-ro-pref="priceSearch"> 攤位價格旁顯示查價按鈕</label>
+            <label><input type="checkbox" data-ro-pref="mktUpperFold"> 收折手推車、開攤及紀錄</label>
+            <label><input type="checkbox" id="c-market-min"> 只顯示同規格最低價</label>
+          <label>只看收藏 <input type="checkbox" data-ro-mirror="#roi-mkt-favorites"></label>
+</details>
+          <details class="ro-box" data-ro-section="mvp"><summary>MVP 與隊伍</summary>
+            <label><input type="checkbox" data-ro-pref="rotationEntry"> 顯示自動輪替工具</label><label><input type="checkbox" data-ro-pref="mvpBadge"> MVP 重生時段提示</label>
+            <label><input type="checkbox" data-ro-pref="mvpMergeRoster"> 合併同帳號分身紀錄</label>
+            <label><input type="checkbox" data-ro-pref="partyMoveEntry"> 顯示隊伍換圖工具</label>
+            <details data-ro-rotation-options><summary>輪替的 MVP 與地圖</summary></details>
+</details>
+          <details class="ro-box" data-ro-section="menu"><summary>物品右鍵與寄送</summary>
+            <label><input type="checkbox" data-ro-pref="itemMenu"> 使用物品右鍵選單</label>
+            <label><input type="checkbox" data-ro-pref="menuMail"> 倉庫單件與批量寄送</label>
+            <label><input type="checkbox" data-ro-pref="menuSearch"> 跨城查同款</label>
+            <label><input type="checkbox" data-ro-pref="menuFavorite"> 收藏</label>
+            <label><input type="checkbox" data-ro-pref="menuBox"> 開箱</label>
+            <label><input type="checkbox" data-ro-pref="menuHammer"> 用神工匠精練</label>
+            <label><input type="checkbox" data-ro-pref="menuBatch"> 勾選同種物品</label>
+            <label><input type="checkbox" data-ro-pref="menuCopy"> 複製名稱與道具 ID</label>
+</details>
+          <details class="ro-box" data-ro-section="backup"><summary>資料與備份</summary>
+            <div style="display:flex;gap:6px;">
             <button id="b-exp-json" class="roi-btn" style="flex:1;">📤 匯出備份</button>
             <button id="b-imp-json" class="roi-btn" style="flex:1;">📥 匯入還原</button>
             <input type="file" id="i-imp-file" accept=".json" style="display:none;">
           </div>
+          </details>
+          <div id="c-settings-status" role="status" style="color:var(--roi-warning);"></div>
+
         </div>
       </div>
     `;
@@ -444,7 +556,7 @@
         .filter(rect => rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight &&
           rect.right > rect.left && rect.bottom > rect.top);
       if (!controls.length) yieldDismissed = false;
-      if (state.hudMin || yieldDismissed || !rects.length ||
+      if (state.hudAutoYield === false || state.hudMin || yieldDismissed || !rects.length ||
           !rects.some(rect => intersects(rect, hudRect ??= hud.getBoundingClientRect()))) {
         hud.removeAttribute('data-roi-hud-yield');
         return;
@@ -572,6 +684,23 @@
     });
 
     const settings = hud.querySelector('#pane-cfg');
+    for (const section of settings.querySelectorAll('[data-ro-section]')) {
+      const key = 'roi-settings-open:' + section.dataset.roSection;
+      try { section.open = sessionStorage.getItem(key) === '1'; } catch {}
+      section.ontoggle = () => { try { sessionStorage.setItem(key, section.open ? '1' : '0'); } catch {} };
+    }
+    settings.querySelector('[data-ro-rotation-options]').ontoggle = syncHudSettings;
+    settings.addEventListener('change', event => {
+        const input = event.target.closest('[data-ro-mirror]');
+        if (!input) return;
+        const original = mirrorTarget(input);
+        if (original && !original.disabled && (original.dataset.roRotationTarget || input.dataset.roMirror === '#roi-mkt-favorites' || !original.closest('[hidden]')) &&
+            (!original.closest('[data-roi-supply]') || !supplySession && original.closest('[data-roi-supply]').dataset.actor === String(state.activeCharId))) {
+          if (input.type === 'checkbox') { if (input.checked !== original.checked) original.click(); }
+          else { original.value = input.value; original.dispatchEvent(new Event('change', { bubbles:true })); }
+        }
+        syncHudSettings();
+    });
     const settingsStatus = settings.querySelector('#c-settings-status');
     const bossFilter = hud.querySelector('#u-mvp-boss');
     bossFilter.onchange = () => renderMvpHistory(true);
@@ -634,6 +763,14 @@
         }
         if (key === 'whProtectPins') refreshWarehouse();
         if (key === 'whAutoEquipCard') refreshWarehouse(true);
+        if (key === 'boxDeposit') {
+          const original = document.querySelector('[data-box-autodeposit]');
+          if (original && !original.disabled) original.checked = state.boxDeposit;
+        }
+        if (key.startsWith('charAttention')) renderChars();
+        if (key === 'mvpMergeRoster' || key === 'mvpBadge' || key === 'rotationEntry') mvpRadar?.refreshPreferences();
+        if (key === 'hudAutoYield') hudYield?.();
+        if (['partyMoveEntry','quickFavorites','refineMaster','whProtect','marketCategories','townScroll','priceSearch','boxEntry','smithEntry'].includes(key)) runPageRouter();
         if (key === 'mktUpperFold') syncMktMount();
       };
     }

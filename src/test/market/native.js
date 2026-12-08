@@ -25,7 +25,7 @@
   const townResultsObserver = new ResizeObserver(sizeTownSearchResults);
 
   function refreshTownSearchResults(ui) {
-    const table = ui?.form.closest('fieldset')?.querySelector(':scope > table.xp-table');
+    const table = state.townScroll === false ? null : ui?.form.closest('fieldset')?.querySelector(':scope > table.xp-table');
     const rows = table?.tBodies[0]?.rows;
     const visibleRows = [];
     let offers = 0;
@@ -150,7 +150,8 @@
         if (state.moneyColor && val && (val[2] || pCols.has(td.cellIndex))) {
           applyMoneyColor(td, val[1]);
         }
-        if (hasTownSearch && td.dataset.roiMarketCol === 'price') {
+        if (state.priceSearch === false) td.querySelector('[data-roi-price-search]')?.remove();
+        if (state.priceSearch !== false && hasTownSearch && td.dataset.roiMarketCol === 'price') {
           const row = td.closest('tr');
           const itemCell = [...row.cells].find((c) => c.dataset.roiMarketCol === 'item');
           const nameBtn = itemCell?.querySelector('button,a');

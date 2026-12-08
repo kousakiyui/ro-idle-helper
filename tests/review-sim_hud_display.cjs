@@ -53,6 +53,17 @@ async function run() {
   const first = boot(), second = boot({ view: 'full', columns: 'two' });
   try {
     first.get('.ro-tab[data-t="cfg"]').click();
+    check('九個分類可收合，右鍵設定可跨分頁同步，角色控制項隨面板停用', () => {
+      const pane=first.get('#pane-cfg');
+      assert.equal(pane.querySelectorAll(':scope > details[data-ro-section]').length,9);
+      const group=first.get('[data-ro-section="menu"]');
+      group.open=true;group.ontoggle();
+      assert.equal(first.w.sessionStorage.getItem('roi-settings-open:menu'),'1');
+      const toggle=group.querySelector('[data-ro-pref="itemMenu"]');
+      toggle.click(); assert.equal(first.state.itemMenu,false);
+      first.prefsFromOtherTab({itemMenu:true}); assert.equal(toggle.checked,true);
+      assert.equal(first.get('[data-ro-mirror="[data-roi-mon-mode]"]').disabled,true);
+    });
     first.updateHUD();
     check('完整模式保留舊欄位設定和順序，預設使用響應式欄數', () => {
       assert.deepEqual(first.metrics(), ['zeny', 'bexp']);

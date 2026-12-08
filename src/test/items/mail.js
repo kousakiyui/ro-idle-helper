@@ -84,13 +84,15 @@
     };
     const dlg=document.createElement('dialog');
     dlg.dataset.roiMail='';
-    dlg.style.cssText='max-width:min(92vw,460px);max-height:85vh;overflow:auto;background:var(--roi-panel);color:var(--roi-text);padding:16px';
     const status=element('p','正在讀取倉庫與寄送規則'), close=element('button','關閉');
+    status.setAttribute('role','status');
+    const body=element('div'), footer=element('footer'), title=element('strong','倉庫寄送');
+    dlg.setAttribute('aria-label','倉庫寄送');
     let running=false, stop=false;
     close.onclick=()=>{if(running){stop=true;status.textContent='等待目前操作結束';}else dlg.close();};
     dlg.oncancel=e=>{if(running){e.preventDefault();close.click();}};
     dlg.onclose=()=>dlg.remove();
-    dlg.append(element('strong','寄送給好友'),status,close);document.body.append(dlg);dlg.showModal();
+    footer.append(close);dlg.append(title,body,status,footer);document.body.append(dlg);dlg.showModal();
     try {
       const initial=await load();
       if(!dlg.open)return;
@@ -101,25 +103,33 @@
             !positiveId(item.qty) || (row.spec && row.spec!==mailSpec(item))) throw Error(row.name+' 無法寄送或庫存已變動');
         return item;
       };
-      const roster=state.chars;
-      const owner=roster.some(c=>Number(c.id)===actor)?Math.min(...roster.map(c=>Number(c.id)).filter(n=>positiveId(n))):actor;
-      const key='roi-mail-recipients:'+owner;
+      const key='roi-mail-recipients:'+actor;
       const recent=()=>{const saved=GM_getValue(key,[]);return Array.isArray(saved)?saved.filter(n=>typeof n==='string' && n.length<=40).slice(0,8):[];};
       const to=document.createElement('input');to.placeholder='收件角色全名（互為好友）';to.maxLength=40;
-      const contacts=element('div'), list=element('ul'), send=element('button','核對並寄送');
-      const renderNames=()=>{contacts.replaceChildren();for(const n of recent()){
-        const pick=element('button',n);pick.onclick=()=>{to.value=n;};contacts.append(pick);
-      }};
-      const forget=element('button','移除所選常用角色');
-      forget.onclick=()=>{GM_setValue(key,recent().filter(n=>n!==to.value.trim()));renderNames();};
-      renderNames();dlg.insertBefore(to,status);dlg.insertBefore(contacts,status);dlg.insertBefore(forget,status);
+      const friends=element('select'), contactLabel=element('label','選擇好友 '), manual=element('label','收件角色 ');
+      friends.append(element('option','請選擇好友'));friends.options[0].value='';
+      const list=element('ul'), send=element('button','核對並寄送'), review=element('div'), back=element('button','返回修改');
+      const editor=element('div');
+      contactLabel.append(friends);manual.append(to);editor.append(contactLabel,manual,list);body.append(editor,review);
+      back.hidden=true;review.hidden=true;
+      friends.onchange=()=>{to.value=friends.value;};
+      to.oninput=()=>{friends.value=to.value;};
+      void partyApiJson(path+'/social').then(data=>{
+        check();if(!dlg.open)return;
+        const names=[...new Set((Array.isArray(data?.friends)?data.friends:[]).filter(f=>f.mutual===true && typeof f.name==='string').map(f=>f.name))];
+        const history=recent();
+        const ordered=[...history.filter(n=>names.includes(n)),...names.filter(n=>!history.includes(n)).sort((a,b)=>a.localeCompare(b,'zh-Hant'))];
+        for(const name of ordered){const option=element('option',name);option.value=name;friends.append(option);}
+        if(!ordered.length) friends.options[0].text='沒有互為好友的角色，可手動輸入';
+      }).catch(()=>{friends.options[0].text='好友清單暫時無法讀取，可手動輸入';});
+      back.onclick=()=>{review.hidden=back.hidden=true;editor.hidden=false;send.textContent='核對並寄送';};
       for(const row of rows){
         const item=validateStack(row,initial);row.spec=mailSpec(item);row.qty??=item.qty;
         const entry=element('li',row.name+' × ');
         const units=document.createElement('input');units.type='number';units.min='1';units.max=String(item.qty);units.value=String(row.qty);units.style.width='6em';
         const all=element('button','整疊');all.onclick=()=>{units.value=String(item.qty);};entry.append(units,all);list.append(entry);row.units=units;
       }
-      dlg.insertBefore(list,status);dlg.insertBefore(send,close);
+      footer.prepend(back,send);
       const limit=Number(mail.maxItems), letters=Math.ceil(rows.length/limit);
       const cost=letters*(mail.fee+2*townFee);
       status.textContent=letters+' 封 · 領倉 '+letters*townFee+' Zeny · 寄件（含當地倉庫費）'+letters*(mail.fee+townFee)+' Zeny';
@@ -130,9 +140,13 @@
           check();const dest=to.value.trim();
           if(!dest || state.chars.some(c=>c.name===dest))throw Error('請輸入不同帳號且互為好友的角色');
           for(const r of rows){r.qty=r.units.valueAsNumber;r.verify();if(!positiveId(r.qty)||r.qty>Number(r.units.max))throw Error('數量超出庫存');}
-          if(!confirm('寄給「'+dest+'」？\n'+rows.map(r=>r.name+' ×'+r.qty).join('\n')+'\n'+letters+' 封，共 '+cost+' Zeny。寄出後無法撤回。'))return;
+          if(review.hidden){
+            review.replaceChildren(element('strong','寄給「'+dest+'」'),...rows.map(r=>element('div',r.name+' × '+r.qty)),
+              element('p',letters+' 封，共 '+cost+' Zeny。寄出後無法撤回。'));
+            editor.hidden=true;review.hidden=back.hidden=false;send.textContent='確認寄出';return;
+          }
           running=warehouseMailBusy=true;
-          for(const el of dlg.querySelectorAll('input,button'))el.disabled=el!==close;
+          for(const el of dlg.querySelectorAll('input,select,button'))el.disabled=el!==close;
           close.textContent='停止後續寄送';
           const guard=()=>{check();if(stop)throw Error('已手動停止');};
           const chunks=[];
@@ -169,7 +183,7 @@
           status.textContent=['已寄 '+sent+' 封'+(done.length?'（'+names(done)+'）':''),
             phase+(current.length?'：'+names(current):''),remaining.length?'尚未處理：'+names(remaining):'',error.message].filter(Boolean).join(' · ');
         }
-        finally{if(running){running=warehouseMailBusy=false;close.textContent='關閉';if(!started)for(const el of dlg.querySelectorAll('input,button'))el.disabled=false;}}
+        finally{if(running){running=warehouseMailBusy=false;close.textContent='關閉';if(!started)for(const el of dlg.querySelectorAll('input,select,button'))el.disabled=false;}}
       };
     } catch(error){status.textContent=error.message;}
   }

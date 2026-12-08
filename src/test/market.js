@@ -663,7 +663,8 @@
 
     const cf = findCityVendingFieldset();
     const host = cf || searchField;
-    if (!host) {
+    if (!host || state.marketCategories === false) {
+      mktSwitch.remove();
       mktPanel.hidden = true;
       mktPanel.remove();
       document.querySelectorAll('[data-roi-browse-hidden]').forEach((el) => el.removeAttribute('data-roi-browse-hidden'));

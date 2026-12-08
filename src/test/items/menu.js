@@ -5,7 +5,7 @@
   document.addEventListener('contextmenu', event=>{
     closeItemContextMenu();
     const target=event.target;
-    if(!(target instanceof Element) || event.shiftKey || event.defaultPrevented ||
+    if(state.itemMenu === false || !(target instanceof Element) || event.shiftKey || event.defaultPrevented ||
        target.closest('input:not([type=checkbox]),select,textarea,[contenteditable=true],dialog'))return;
     const infoSelector='button[aria-label$="的物品資訊"]';
     const grid=target.closest('[role="group"][aria-label="倉庫"]');
@@ -34,16 +34,15 @@
       menu.append(b);
     };
     const field=row.closest('fieldset'),warehouse=grid || row.matches('li') && /^倉庫(?:\s*[（(]|$)/.test(clean(field?.querySelector(':scope > legend')?.textContent));
-    if(warehouse && id){
+    if(state.menuMail !== false && warehouse && id){
       add('寄送「'+(name||'#'+id)+'」給…',()=>showWarehouseMail(row,false));
       const n=grid?Object.keys(getCommittedProps(grid,p=>p.label==='倉庫' && isPlainRecord(p.picked))?.picked || {}).length:field.querySelectorAll(':scope > ul > li input[type=checkbox]:checked').length;
       if(n)add('寄送已勾選的 '+n+' 項給…',()=>showWarehouseMail(row,true));
     }
     const action=(control,label)=>{if(control && !control.disabled && visible(control))add(label,()=>{if(control.isConnected && !control.disabled && row.contains(control))control.click();});};
-    action(info,'查看物品資訊');
     const search=row.querySelector('[data-roi-wh-pin-search],[data-roi-price-search],[data-act=find]');
-    if(search)action(search,'跨城查同款');
-    else if(name){
+    if(state.menuSearch !== false && search)action(search,'跨城查同款');
+    else if(state.menuSearch !== false && name){
       const marketTab=[...document.querySelectorAll('nav[aria-label="主選單"] button')].find(b=>clean(b.textContent)==='攤位');
       if(marketTab || findTownSearchUI(true))add('跨城查同款',async()=>{
         if(!findTownSearchUI(true)){
@@ -54,15 +53,15 @@
       });
     }
     const fav=row.querySelector('[data-roi-quick-favorite],[data-act=fav]');
-    action(fav,fav?.title || (fav?.textContent==='★'?'取消收藏':'加入收藏'));
-    action(row.querySelector('[data-roi-wh-open-box]'),'開箱');
-    action(row.querySelector('[data-roi-hammer]'),'用神工匠精練');
+    if(state.menuFavorite !== false) action(fav,fav?.title || (fav?.textContent==='★'?'取消收藏':'加入收藏'));
+    if(state.menuBox !== false) action(row.querySelector('[data-roi-wh-open-box]'),'開箱');
+    if(state.menuHammer !== false) action(row.querySelector('[data-roi-hammer]'),'用神工匠精練');
     const box=row.querySelector('input[type=checkbox]');
-    if(box && !box.disabled && /^(交易 |放入 |選擇 )/.test(box.getAttribute('aria-label')||'')) {
+    if(state.menuBatch !== false && box && !box.disabled && /^(交易 |放入 |選擇 )/.test(box.getAttribute('aria-label')||'')) {
       add(box.checked?'取消勾選同種物品':'勾選同種物品',()=>box.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,ctrlKey:true})));
     }
-    if(name)add('複製名稱',()=>navigator.clipboard.writeText(name));
-    if(id)add('複製道具 ID',()=>navigator.clipboard.writeText(String(id)));
+    if(state.menuCopy !== false && name)add('複製名稱',()=>navigator.clipboard.writeText(name));
+    if(state.menuCopy !== false && id)add('複製道具 ID',()=>navigator.clipboard.writeText(String(id)));
     if(!menu.childElementCount)return;
     event.preventDefault();document.body.append(menu);itemContextMenu=menu;
     menu.style.left=Math.max(0,Math.min(event.clientX,innerWidth-menu.offsetWidth))+'px';

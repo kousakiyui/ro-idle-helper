@@ -56,6 +56,10 @@
   }
 
   function refreshWarehouseFavorites() {
+    if (state.quickFavorites === false) {
+      document.querySelectorAll('[data-roi-quick-favorite]').forEach(button => button.remove());
+      return;
+    }
     for (const filter of document.querySelectorAll(favoriteFilterSelector)) {
       const panel = filter.parentElement?.parentElement;
       const view = warehouseFavoriteView(filter);

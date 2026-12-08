@@ -225,7 +225,11 @@
     });
     for (const f of fields) {
       showWarehouseGuardNotice(f);
-      if (!state.whProtect) continue;
+      if (!state.whProtect) {
+        f.querySelectorAll('[data-ro-wh-bar],[data-ro-lock],[data-roi-wh-pin-search]').forEach(el => el.remove());
+        f.querySelectorAll('[data-roi-wh-locked]').forEach(el => el.removeAttribute('data-roi-wh-locked'));
+        continue;
+      }
       const usesNativeGuard = hasWarehouseGuard(f);
       let bar = f.querySelector('[data-ro-wh-bar]');
       if (!bar) {
@@ -725,6 +729,8 @@
     const qtyInput = dlg.querySelector('[data-box-qty]');
     const stockEl = dlg.querySelector('[data-box-stock]');
     const autoDepBox = dlg.querySelector('[data-box-autodeposit]');
+    autoDepBox.checked = state.boxDeposit !== false;
+    autoDepBox.onchange = () => { state.boxDeposit = autoDepBox.checked; savePrefs(); syncHudSettings(); };
     const statusEl = dlg.querySelector('[data-box-status]');
     const lootEl = dlg.querySelector('[data-box-loot]');
     const closeBtn = dlg.querySelector('[data-box-close]');
@@ -861,7 +867,7 @@
       WAREHOUSE_OPEN_BOXES.has(props.itemId) && positiveId(props.where?.sid) && Number.isSafeInteger(props.have));
     for (const native of nativeButtons) {
       const props = context(native);
-      if (!props || props.have <= 100) continue;
+      if (state.boxEntry === false || !props || props.have <= 100) continue;
       let button = native.nextElementSibling;
       if (!button?.hasAttribute('data-roi-wh-open-box')) {
         button = document.createElement('button');

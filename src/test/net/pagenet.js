@@ -32,7 +32,7 @@
     if (previous.length > 0) {
       const stopped = characters.filter((c) => !c.running && prevRun.has(Number(c.id)));
       for (const c of stopped) recordCharAlert(c.id, '已停止掛機');
-      if (notify && stopped.length) alertUser('🚨 分身停機警告', `${stopped.map((c) => c.name).join('、')} 已停止掛機`, true);
+      if (notify && state.stopAlerts !== false && stopped.length) alertUser('🚨 分身停機警告', `${stopped.map((c) => c.name).join('、')} 已停止掛機`, true);
     }
     state.chars = characters;
     state.myCharIds = new Set(characters.map((c) => Number(c.id)));

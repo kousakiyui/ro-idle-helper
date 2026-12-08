@@ -1,4 +1,8 @@
   function mountSupplyControls() {
+    if (state.refineMaster === false && !supplySession) {
+      document.querySelectorAll('[data-roi-supply],[data-roi-hammer]').forEach(el => el.remove());
+      return;
+    }
     if(document.hidden || !document.querySelector('input[aria-label="搜尋物品"]')) return;
     const b=readFiberForUi(()=>readBackpackContext());
     if(!b) return;
@@ -207,6 +211,7 @@
       });
       panel.setSmithSkill=skill=>{
         const option=mode.querySelector('option[value="smith"]');
+        if (state.smithEntry === false && !supplySession) skill=0;
         if(skill>0 && !option) mode.append(new Option('神工匠武器精練','smith'));
         if(!skill && option) {
           option.remove();
@@ -252,6 +257,7 @@
       if(!container)continue;
       const existing=container.querySelector('[data-roi-hammer]');
       if(!skill || r.cat!=='weapon'||!r.st||r.st.locked||r.st.unidentified||r.st.broken||(r.st.refine||0)>=skill){existing?.remove();continue;}
+      if (state.smithEntry === false && !supplySession) { existing?.remove(); continue; }
       if(existing?.dataset.roiHammer===String(r.uid))continue;
       existing?.remove();
       const hammer=document.createElement('button');hammer.type='button';hammer.className='roi-btn';hammer.dataset.roiHammer=r.uid;

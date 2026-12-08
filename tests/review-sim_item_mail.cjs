@@ -19,7 +19,7 @@ async function run(scenario){
     findTownSearchUI:()=>null,ITEM_NAME_CACHE:new Map(),refineSpecKey:x=>String(x.itemId),state:{activeCharId:1,chars:[{id:1,name:'自己'}]},
     refineIdentityEpoch:1,hasActiveOperation:()=>false,GM_getValue:(k,v)=>mem.get(k)??v,GM_setValue:(k,v)=>mem.set(k,v),
     loadLootPack:async()=>({items:new Map([[20,{weight:1}]])}),confirm:()=>scenario!=='cancel',alert:()=>{},
-    partyApiJson:async p=>p.endsWith('/mail')?{fee:2,maxItems:1}:p.endsWith('item-guard')?{guard:{}}:p.endsWith('/storage')?{storage}:view(),
+    partyApiJson:async p=>p.endsWith('/social')?{friends:[{name:'好友',mutual:true},{name:'單向',mutual:false}]}:p.endsWith('/mail')?{fee:2,maxItems:1}:p.endsWith('item-guard')?{guard:{}}:p.endsWith('/storage')?{storage}:view(),
     partyCommand:async(_,cmd)=>{
       calls.push(cmd);
       if(cmd.type==='storageWithdraw'){
@@ -47,15 +47,20 @@ async function run(scenario){
     w.eval(units.join('\n')+';window.mailTest=showWarehouseMail;');
     const clickRight=el=>el.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
     assert.equal(clickRight(d.querySelector('#edit')),true);
+    w.state.itemMenu=false;assert.equal(clickRight(d.querySelector('li button')),true);w.state.itemMenu=true;
     assert.equal(clickRight(d.querySelector(scenario==='modern'?'[role=group] button':'li button')),false);
-    const menu=d.querySelector('[role=menu]');assert.match(menu.textContent,/寄送已勾選的 2 項/);
+    const menu=d.querySelector('[role=menu]');assert.doesNotMatch(menu.textContent,/查看物品資訊/);assert.match(menu.textContent,/寄送已勾選的 2 項/);
     d.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(menu.isConnected,false);
     if(scenario==='hidden'){await assert.rejects(w.mailTest(d.querySelector('li'),true));return;}
     await w.mailTest(d.querySelector(scenario==='modern'?'[role=group] > div':'li'),scenario!=='single');
     const dialog=d.querySelector('dialog');
-    dialog.querySelector('input').value='好友';
+    await Promise.resolve();
+    const pick=dialog.querySelector('select');assert.equal(pick.value,'');assert.equal(pick.options.length,2);
+    pick.value='好友';pick.onchange();
     await [...dialog.querySelectorAll('button')].find(b=>b.textContent==='核對並寄送').onclick();
-    if(scenario==='cancel'){assert.equal(calls.length,0);return;}
+    assert.equal(calls.length,0);
+    if(scenario==='cancel'){[...dialog.querySelectorAll('button')].find(b=>b.textContent==='返回修改').click();assert.equal(dialog.querySelector('input').value,'好友');return;}
+    await [...dialog.querySelectorAll('button')].find(b=>b.textContent==='確認寄出').onclick();
     if(scenario==='switch'){assert.equal(calls.length,1);return;}
     if(scenario==='partial')assert.match(dialog.textContent,/已寄 1 封.*核對寄件匣/);
     const sent=calls.filter(c=>c.type==='mailSend');

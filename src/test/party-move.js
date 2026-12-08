@@ -412,7 +412,7 @@
   function syncPartyMoveBar() {
     const bars = [...document.querySelectorAll('[data-roi-party-move-bar]')];
     const group = partyMapGroup();
-    if (!group) { if (!partyMoveActive) bars.forEach((b) => b.remove()); return; }
+    if (!group || state.partyMoveEntry === false) { if (!partyMoveActive) bars.forEach((b) => b.remove()); return; }
     let bar = bars.shift();
     bars.forEach((b) => b.remove());
     if (!bar) {

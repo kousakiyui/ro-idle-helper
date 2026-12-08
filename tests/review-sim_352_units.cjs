@@ -46,7 +46,8 @@ let ok = true; const check = (label, cond) => { console.log((cond ? 'PASS ' : 'F
   const li = document.querySelector('li');
   check('倉庫 🔍 以 data-roi-wh-pin-search 標記且只有一顆', li.querySelectorAll('[data-roi-wh-pin-search]').length === 1);
   check('倉庫 ☆／🔍 不再使用 roi-warehouse-pin* class', !li.querySelector('[class*="roi-warehouse-pin"]') && !/roi-warehouse-pin/.test(src));
-  check('CSS 中 [data-roi-wh-pin-search] 規則只出現一次', (src.match(/\[data-roi-wh-pin-search\] \{|\[data-roi-wh-pin-search\],|, \[data-roi-wh-pin-search\]/g) || []).length === 1);
+  const hudCss = src.match(/st\.textContent = `([\s\S]*?)`;/)?.[1] || '';
+  check('CSS 中 [data-roi-wh-pin-search] 規則只出現一次', (hudCss.match(/\[data-roi-wh-pin-search\]\s*[,\{]/g) || []).length === 1);
 }
 
 // ---- 4. 攤位價格欄 🔍：React 重用列後點擊搜尋目前品名
@@ -98,3 +99,5 @@ let ok = true; const check = (label, cond) => { console.log((cond ? 'PASS ' : 'F
   }
 }
 console.log(ok ? 'ALL PASS' : 'SOME FAIL');
+
+if (!ok) process.exitCode = 1;

@@ -1122,6 +1122,8 @@
       return { kills, sources };
     }
     function refreshPreferences() {
+      const rotation = panel.querySelector('.mvp-rotation');
+      if (rotation) rotation.hidden = state.rotationEntry === false && !rotation.dataset.running;
       mergeSwitch.checked = state.mvpMergeRoster;
       if (isRadarOpen()) render();
       else if (latestData) updateFloatingBadge(latestData);
@@ -1138,7 +1140,7 @@
         const info = bossTiming(name, maps, kills, now);
         if (info.state === 'window') windowCount++;
       }
-      const text = windowCount > 0 ? String(windowCount) : '';
+      const text = state.mvpBadge !== false && windowCount > 0 ? String(windowCount) : '';
       if (openBadge.textContent !== text) openBadge.textContent = text;
     }
 
@@ -1464,6 +1466,7 @@
     // One controller owns the entire rotation, including the interval between party moves.
     function mountRotation() {
       const details = node('details', null, 'mvp-rotation'), options = node('div', null, 'mvp-rotation-list');
+      details.hidden = state.rotationEntry === false;
       details.append(node('summary', '自動輪替 MVP'), options);
       const choices = [];
       for (const [boss, maps] of Object.entries(schedules)) {
@@ -1471,6 +1474,7 @@
           if (!(delay > 0)) continue;
           const label = node('label'), box = node('input');
           box.type = 'checkbox';
+          box.dataset.roRotationTarget = String(choices.length + 1);
           label.append(box, boss + ' · ' + place);
           options.append(label);
           choices.push({ boss, id, place, delay, box });
@@ -1562,6 +1566,7 @@
         if (!navigator.locks?.request) { status.textContent = '此瀏覽器無法鎖定輪替分頁'; return; }
         const session = new AbortController();
         running = session;
+        details.dataset.running = '1';
         control.textContent = '停止輪替';
         choices.forEach(c => { c.box.disabled = true; });
         try {
@@ -1573,6 +1578,8 @@
         finally {
           running = null;
           cancelTravel = null;
+          delete details.dataset.running;
+          details.hidden = state.rotationEntry === false;
           control.textContent = '開始輪替';
           choices.forEach(c => { c.box.disabled = false; });
         }
