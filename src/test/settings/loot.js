@@ -149,9 +149,13 @@
 
   function readOpenKoreSection(anchor, title, match) {
     if (!anchor) return null;
-    const section = (props) => Array.isArray(props?.children) && props.children
-      .find((child) => child?.props?.title === title)?.props.children?.props;
-    return section(getCommittedProps(anchor, (props) => match(section(props))));
+    const section = (props) => {
+      if (!Array.isArray(props?.children)) return null;
+      const content = props.children.find(child => child?.props?.title === title)?.props.children;
+      const children = Array.isArray(content) ? content : [content];
+      return children.find(child => match(child?.props))?.props ?? null;
+    };
+    return section(getCommittedProps(anchor, props => Boolean(section(props))));
   }
 
   const isMonsterDraft = (props) => typeof props?.update === 'function' && props.draft?.targets && props.draft?.escape;
@@ -217,7 +221,10 @@
       return value;
     };
     const settingKey = (id) => 'roi-monster-auto-map-v1:' + id;
-    const target = () => openKore ?? anchor.querySelector(monsterSelectSelector);
+    const target = () => {
+      const visibleEditor = addNow.isConnected && addNow.parentElement.querySelector(monsterSelectSelector);
+      return visibleEditor || openKore || anchor.querySelector(monsterSelectSelector);
+    };
     const readActor = (node) => {
       const context = node && getCommittedProps(node, (props) => props.snap?.character &&
         (positiveId(props.characterId) || snapshotCharacterId(props.snap)));
@@ -226,8 +233,8 @@
     let boundId = null, mode = 'off', lastMap = null;
     const sync = (node, manual = false) => {
       if (!node || (!manual && mode === 'off') || document.hidden) return;
-      const props = readOpenKoreSection(openKore, '怪物控制', isMonsterDraft) ||
-        getCommittedProps(node, isMonsterDraft);
+      const props = (node !== openKore && getCommittedProps(node, isMonsterDraft)) ||
+        readOpenKoreSection(openKore, '怪物控制', isMonsterDraft);
       const map = props?.draft.lockMap;
       if (!map) {
         if (manual) status.textContent = '無法確認目標地圖，草稿未變更';
@@ -445,7 +452,8 @@
 
     const monsterSelects = document.querySelectorAll(monsterSelectSelector);
     for (const select of monsterSelects) markLocalMonsterNames(select);
-    const monSel = monsterSelects[0];
+    // 分圖覆寫也會掛載同款編輯器，其怪物清單屬於覆寫範圍。
+    const monSel = [...monsterSelects].find(select => !select.closest('[aria-label^="依地圖另外設定"]'));
     const monHost = monSel?.parentElement;
     const monAnchor = openKore ?? monHost;
     if (monHost && !monHost.querySelector('[data-roi-mon-modes]')) {

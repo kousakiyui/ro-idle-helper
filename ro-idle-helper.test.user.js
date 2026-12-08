@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.5.23
+// @version      3.5.23.1
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -2704,9 +2704,13 @@
 
   function readOpenKoreSection(anchor, title, match) {
     if (!anchor) return null;
-    const section = (props) => Array.isArray(props?.children) && props.children
-      .find((child) => child?.props?.title === title)?.props.children?.props;
-    return section(getCommittedProps(anchor, (props) => match(section(props))));
+    const section = (props) => {
+      if (!Array.isArray(props?.children)) return null;
+      const content = props.children.find(child => child?.props?.title === title)?.props.children;
+      const children = Array.isArray(content) ? content : [content];
+      return children.find(child => match(child?.props))?.props ?? null;
+    };
+    return section(getCommittedProps(anchor, props => Boolean(section(props))));
   }
 
   const isMonsterDraft = (props) => typeof props?.update === 'function' && props.draft?.targets && props.draft?.escape;
@@ -2772,7 +2776,10 @@
       return value;
     };
     const settingKey = (id) => 'roi-monster-auto-map-v1:' + id;
-    const target = () => openKore ?? anchor.querySelector(monsterSelectSelector);
+    const target = () => {
+      const visibleEditor = addNow.isConnected && addNow.parentElement.querySelector(monsterSelectSelector);
+      return visibleEditor || openKore || anchor.querySelector(monsterSelectSelector);
+    };
     const readActor = (node) => {
       const context = node && getCommittedProps(node, (props) => props.snap?.character &&
         (positiveId(props.characterId) || snapshotCharacterId(props.snap)));
@@ -2781,8 +2788,8 @@
     let boundId = null, mode = 'off', lastMap = null;
     const sync = (node, manual = false) => {
       if (!node || (!manual && mode === 'off') || document.hidden) return;
-      const props = readOpenKoreSection(openKore, '怪物控制', isMonsterDraft) ||
-        getCommittedProps(node, isMonsterDraft);
+      const props = (node !== openKore && getCommittedProps(node, isMonsterDraft)) ||
+        readOpenKoreSection(openKore, '怪物控制', isMonsterDraft);
       const map = props?.draft.lockMap;
       if (!map) {
         if (manual) status.textContent = '無法確認目標地圖，草稿未變更';
@@ -3000,7 +3007,8 @@
 
     const monsterSelects = document.querySelectorAll(monsterSelectSelector);
     for (const select of monsterSelects) markLocalMonsterNames(select);
-    const monSel = monsterSelects[0];
+    // 分圖覆寫也會掛載同款編輯器，其怪物清單屬於覆寫範圍。
+    const monSel = [...monsterSelects].find(select => !select.closest('[aria-label^="依地圖另外設定"]'));
     const monHost = monSel?.parentElement;
     const monAnchor = openKore ?? monHost;
     if (monHost && !monHost.querySelector('[data-roi-mon-modes]')) {
@@ -5272,7 +5280,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.23 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.5.23.1 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">

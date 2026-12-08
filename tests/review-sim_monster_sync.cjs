@@ -37,8 +37,9 @@ const env = {
   getCommittedProps(node, match) {
     if (!node?.isConnected) return null;
     const editor = { characterId, snap: { character: { name: '角色' } } };
-    const shelf = { children: [{ props: { title: '怪物控制', children: { props } } }] };
-    return [props, shelf, editor].find(match) || null;
+    const shelf = { children: [{ props: { title: '怪物控制', children: [{ props }, { props: { draft: props.draft, part: 'monsters' } }] } }] };
+    const ancestors = node.matches('[role="tablist"]') ? [shelf, editor] : [props, editor];
+    return ancestors.find(match) || null;
   },
   getReactFiber: el => el.testFiber,
   positiveId,
@@ -66,7 +67,12 @@ function check(label, run) {
 }
 
 try {
+  const override = document.createElement('div');
+  override.setAttribute('aria-label', '依地圖另外設定 1');
+  override.innerHTML = '<select aria-label="怪物控制：加入怪物"></select>';
+  document.body.prepend(override);
   mount();
+  assert.equal(override.querySelector('[data-roi-mon-mode]'), null);
   check('編輯器有角色 ID 但快照無 ID 時仍可選模式，預設關閉', () => {
     assert.equal(mode().value, 'off');
     assert.equal(mode().disabled, false);
@@ -98,6 +104,14 @@ try {
     assert.equal(changes.length, 0);
     props.mapMonsters = previous;
     table.remove();
+  });
+  check('新版怪物控制按立即補齊可讀取目標地圖，同步關閉時亦可手動更新', () => {
+    const button = [...host.querySelectorAll('button')].find(el => el.textContent === '立即補齊本圖怪物');
+    button.click();
+    assert.match(message(), /新增 2 隻/);
+    assert.deepEqual(props.draft.monsterRules.slice(-2).map(row => row.monsterId), [60, 70]);
+    props.draft = initial;
+    changes.length = 0;
   });
   check('新增模式只追加缺少的本圖怪物，保留異圖、條件和舊版規則', () => {
     choose('add');
