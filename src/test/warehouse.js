@@ -197,13 +197,35 @@
 
   let whSearchBusy = false;
   const warehouseRowSignatures = new WeakMap();
+  function showWarehouseGuardNotice(field) {
+    const key = 'roi-hide-warehouse-guard-notice-361';
+    if (field.querySelector('[data-ro-guard-notice]') || GM_getValue(key, false) === true) return;
+    const notice = document.createElement('aside');
+    notice.dataset.roGuardNotice = '';
+    notice.style.cssText = 'padding:6px 10px;margin:4px 0;border-left:3px solid var(--roi-info)';
+    notice.append('倉庫保護已更新。出售快選會略過遊戲標記為受保護的物品，也會保留助手自訂的鎖定。卡片、精煉裝備等保護規則可在遊戲的「保護設定」調整。 ');
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.onchange = () => {
+      if (checkbox.checked) {
+        GM_setValue(key, true);
+        notice.remove();
+      }
+    };
+    label.append(checkbox, ' 不再顯示這則提示');
+    notice.append(label);
+    field.querySelector(':scope > legend').after(notice);
+  }
+
   function refreshWarehouse(rescanCustom = false) {
-    if (!state.whProtect) return;
     const fields = [...document.querySelectorAll('fieldset')].filter((f) => {
       const leg = [...f.children].find((c) => c.tagName === 'LEGEND');
       return leg && /^倉庫(?:\s*[（(]|$)/.test(clean(leg.textContent)) && visible(f);
     });
     for (const f of fields) {
+      showWarehouseGuardNotice(f);
+      if (!state.whProtect) continue;
       const usesNativeGuard = hasWarehouseGuard(f);
       let bar = f.querySelector('[data-ro-wh-bar]');
       if (!bar) {

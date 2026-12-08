@@ -10,13 +10,13 @@ const li = (id, name) => `<li><img src="/client/item/${id}.png"><input type="che
 const dom = new JSDOM(`<body><fieldset><legend>倉庫</legend><ul>${li(909, '杰勒比結晶')}${li(910, '小草')}${li(911, '綠色藥草')}</ul></fieldset></body>`);
 const { document } = dom.window; dom.window.confirm = () => true;
 const state = { whProtect: true, whProtectPins: true, whSaleReview: true, whAutoEquipCard: true, whMarks: {}, whAutoLocks: {}, whPins: { 909: '杰勒比結晶', 910: '小草' }, customProtectWords: [] };
-const env = { document, state, confirm: () => true, clean: s => String(s || '').replace(/\s+/g, ' ').trim(), visible: el => !!el?.isConnected,
+const env = { GM_getValue: () => false, document, state, confirm: () => true, clean: s => String(s || '').replace(/\s+/g, ' ').trim(), visible: el => !!el?.isConnected,
   instanceLockReasons: new Set(['自動保護：精煉裝備', '自動保護：有洞裝備', '自動保護：特殊/插卡']), priceOptions: { enabled: false }, ITEM_NAME_CACHE: new Map(),
   syncWarehouseCustomView() {}, setWarehouseSaleReview() {}, savePrefs() {}, syncHudSettings() {}, findTownSearchUI: () => null, syncMktMount() {},
   triggerNativeTownSearch() {}, sleep: async () => {}, warehouseTotal: () => 0,
   setWarehouseEntry(field, id, v) { const k = { marks: 'whMarks', autoLocks: 'whAutoLocks', pins: 'whPins' }[field]; if (v === null) delete state[k][id]; else state[k][id] = v; } };
 const api = new Function(...Object.keys(env), 'const warehouseRowSignatures = new WeakMap(); let whSearchBusy = false;' + constLine('isStarProtected') +
-  ['hasWarehouseGuard', 'refreshWarehouse', 'getLockReason', 'warehouseItemId', 'bulkWhLock'].map(slice).join('\n') + 'return { refreshWarehouse, getLockReason, bulkWhLock };')(...Object.values(env));
+  ['showWarehouseGuardNotice', 'hasWarehouseGuard', 'refreshWarehouse', 'getLockReason', 'warehouseItemId', 'bulkWhLock'].map(slice).join('\n') + 'return { refreshWarehouse, getLockReason, bulkWhLock };')(...Object.values(env));
 let ok = true; const check = (label, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + label); ok &&= cond; };
 const row = id => document.querySelector(`img[src="/client/item/${id}.png"]`).closest('li');
 const status = () => document.querySelector('[data-ro-wh-status]').textContent;

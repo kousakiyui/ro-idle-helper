@@ -36,12 +36,12 @@ let ok = true; const check = (label, cond) => { console.log((cond ? 'PASS ' : 'F
     <li><img src="/client/item/909.png"><input type="checkbox" aria-label="賣掉 杰勒比結晶"><button aria-label="杰勒比結晶的物品資訊">杰勒比結晶</button></li></ul></fieldset></body>`);
   const { document } = dom.window;
   const state = { whProtect: true, whProtectPins: true, whAutoEquipCard: true, whMarks: {}, whAutoLocks: {}, whPins: {}, customProtectWords: [], whSaleReview: true };
-  const env = { document, state, clean: s => String(s || '').replace(/\s+/g, ' ').trim(), visible: el => !!el?.isConnected,
+  const env = { GM_getValue: () => false, document, state, clean: s => String(s || '').replace(/\s+/g, ' ').trim(), visible: el => !!el?.isConnected,
     instanceLockReasons: new Set(), priceOptions: { enabled: false }, ITEM_NAME_CACHE: new Map(), syncWarehouseCustomView() {}, setWarehouseSaleReview() {},
     savePrefs() {}, syncHudSettings() {}, findTownSearchUI: () => null, syncMktMount() {}, triggerNativeTownSearch() {}, sleep: async () => {},
     warehouseTotal: () => 0, setWarehouseEntry() {}, bulkWhLock() {} };
   const api = new Function(...Object.keys(env), 'const warehouseRowSignatures = new WeakMap(); let whSearchBusy = false;' + constLine('isStarProtected') +
-    ['hasWarehouseGuard', 'refreshWarehouse', 'getLockReason', 'warehouseItemId'].map(n => slice(n)).join('\n') + 'return { refreshWarehouse };')(...Object.values(env));
+    ['showWarehouseGuardNotice', 'hasWarehouseGuard', 'refreshWarehouse', 'getLockReason', 'warehouseItemId'].map(n => slice(n)).join('\n') + 'return { refreshWarehouse };')(...Object.values(env));
   api.refreshWarehouse(); api.refreshWarehouse();
   const li = document.querySelector('li');
   check('倉庫 🔍 以 data-roi-wh-pin-search 標記且只有一顆', li.querySelectorAll('[data-roi-wh-pin-search]').length === 1);

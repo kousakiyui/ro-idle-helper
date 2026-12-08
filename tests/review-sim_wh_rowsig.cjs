@@ -11,12 +11,13 @@ const dom = new JSDOM(`<body><fieldset id="wh"><legend>倉庫</legend><ul>
 </ul></fieldset></body>`, { pretendToBeVisual: true });
 const { document } = dom.window;
 const state = { whProtect: true, whProtectPins: true, whSaleReview: true, whAutoEquipCard: true, whMarks: {}, whAutoLocks: {}, whPins: {}, customProtectWords: [] };
-const env = { document, state, getReactFiber: row => row.testFiber, clean: s => String(s || '').normalize('NFKC').replace(/\s+/g, ' ').trim(),
+const saved = new Map();
+const env = { GM_getValue: (key, fallback) => saved.get(key) ?? fallback, GM_setValue: (key, value) => saved.set(key, value), document, state, getReactFiber: row => row.testFiber, clean: s => String(s || '').normalize('NFKC').replace(/\s+/g, ' ').trim(),
   visible: el => Boolean(el && el.isConnected), instanceLockReasons: new Set(['自動保護：精煉裝備', '自動保護：有洞裝備', '自動保護：特殊/插卡']),
   priceOptions: { enabled: false }, ITEM_NAME_CACHE: new Map(), syncWarehouseCustomView() {}, setWarehouseSaleReview() {},
   savePrefs() {}, syncHudSettings() {}, findTownSearchUI: () => null, syncMktMount() {}, triggerNativeTownSearch() {}, sleep: () => Promise.resolve(),
   warehouseTotal: () => 1, setWarehouseEntry(field, id, v) { const k = { marks: 'whMarks', autoLocks: 'whAutoLocks', pins: 'whPins' }[field]; if (v === null) delete state[k][id]; else state[k][id] = v; } };
-const body = ['hasWarehouseGuard', 'refreshWarehouse', 'getLockReason', 'warehouseItemId', 'readSaleItems'].map(slice).join('\n');
+const body = ['showWarehouseGuardNotice', 'hasWarehouseGuard', 'refreshWarehouse', 'getLockReason', 'warehouseItemId', 'readSaleItems'].map(slice).join('\n');
 const pre = /warehouseRowSignatures/.test(src) ? 'const warehouseRowSignatures = new WeakMap(); let whSearchBusy = false;' : 'let whSearchBusy = false;';
 // 3.5.1.2 起 getLockReason 依賴 isStarProtected（單行 const），一併取出。
 const starLine = (/^\s*const isStarProtected = .*$/m.exec(src) || [''])[0];
@@ -89,5 +90,18 @@ badge.remove();
 delete state.whMarks['4001'];
 document.querySelector('[data-ro-wh-bar] button').click();
 check('原生取消卡片保護後立即可快選，舊快取不干擾', card.checked);
+const field = cardRow.closest('fieldset');
+check('首次進入與多次刷新只顯示一則保護提示', field.querySelectorAll('[data-ro-guard-notice]').length === 1);
+const freshField = () => {
+  const next = field.cloneNode(false);
+  next.append(field.querySelector('legend').cloneNode(true));
+  document.body.replaceChildren(next);
+  api.refreshWarehouse();
+  return next;
+};
+const reopened = freshField();
+check('未勾選時再次進入仍顯示提示', !!reopened.querySelector('[data-ro-guard-notice]'));
+reopened.querySelector('[data-ro-guard-notice] input').click();
+check('勾選後立即收起，再次進入也不顯示', !reopened.querySelector('[data-ro-guard-notice]') && !freshField().querySelector('[data-ro-guard-notice]'));
 console.log(ok ? 'ALL PASS' : 'SOME FAIL');
 if (!ok) process.exitCode = 1;
