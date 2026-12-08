@@ -16,7 +16,7 @@ const env = { document, state, confirm: () => true, clean: s => String(s || '').
   triggerNativeTownSearch() {}, sleep: async () => {}, warehouseTotal: () => 0,
   setWarehouseEntry(field, id, v) { const k = { marks: 'whMarks', autoLocks: 'whAutoLocks', pins: 'whPins' }[field]; if (v === null) delete state[k][id]; else state[k][id] = v; } };
 const api = new Function(...Object.keys(env), 'const warehouseRowSignatures = new WeakMap(); let whSearchBusy = false;' + constLine('isStarProtected') +
-  ['refreshWarehouse', 'getLockReason', 'warehouseItemId', 'bulkWhLock'].map(slice).join('\n') + 'return { refreshWarehouse, getLockReason, bulkWhLock };')(...Object.values(env));
+  ['hasWarehouseGuard', 'refreshWarehouse', 'getLockReason', 'warehouseItemId', 'bulkWhLock'].map(slice).join('\n') + 'return { refreshWarehouse, getLockReason, bulkWhLock };')(...Object.values(env));
 let ok = true; const check = (label, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + label); ok &&= cond; };
 const row = id => document.querySelector(`img[src="/client/item/${id}.png"]`).closest('li');
 const status = () => document.querySelector('[data-ro-wh-status]').textContent;

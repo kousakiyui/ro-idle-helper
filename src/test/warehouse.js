@@ -55,13 +55,19 @@
   }
   const instanceLockReasons = new Set(['自動保護：精煉裝備', '自動保護：有洞裝備', '自動保護：特殊/插卡']);
   const isStarProtected = (id) => Boolean(state.whProtectPins && Object.hasOwn(state.whPins, id));
-  function getLockReason(id, name, text) {
+  function hasWarehouseGuard(field) {
+    const pane = field?.parentElement?.parentElement;
+    return [...(pane?.querySelectorAll('button[aria-expanded]') || [])].some(button => button.textContent.includes('保護設定'));
+  }
+  function getLockReason(id, name, text, li, usesNativeGuard = false) {
+    const badge = li?.querySelector('span[aria-label][title*="不能手動賣給商店"], span[aria-label][title*="不能賣給商店"]');
+    if (badge) return '遊戲保護：' + badge.getAttribute('aria-label');
     if (state.whMarks[id] === 'lock') return '手動上鎖';
     // ★ 優先於手動解除（neutral）：開啟「清倉排除自選」時，有 ★ 一律保護。
     if (isStarProtected(id)) return '舊版自選保護';
     if (state.whMarks[id] === 'neutral') return '';
-    if (state.whAutoLocks[id] && !instanceLockReasons.has(state.whAutoLocks[id])) return state.whAutoLocks[id];
-    if (state.whAutoEquipCard) {
+    if (!(usesNativeGuard && state.whAutoLocks[id]?.startsWith('自動保護：')) && state.whAutoLocks[id] && !instanceLockReasons.has(state.whAutoLocks[id])) return state.whAutoLocks[id];
+    if (!usesNativeGuard && state.whAutoEquipCard) {
       if (/卡片$/.test(name)) return '自動保護：卡片';
       if (Number(name.match(/^\+\s*(\d+)/)?.[1]) > 0) return '自動保護：精煉裝備';
       if (/\[[1-9]\d*\]/.test(name)) return '自動保護：有洞裝備';
@@ -174,6 +180,7 @@
   }
 
   function readSaleItems(field) {
+    const usesNativeGuard = hasWarehouseGuard(field);
     const items = [];
     for (const cb of field.querySelectorAll('li input[type="checkbox"]:checked')) {
       const li = cb.closest('li'), id = warehouseItemId(li);
@@ -181,7 +188,7 @@
       const num = li.querySelector('input[type="number"]');
       const qty = num ? Number(num.value) : Number(clean(li.textContent).match(/×\s*([\d,]+)/)?.[1]?.replace(/,/g,''));
       if (!id || !name || !visible(li) || cb.disabled || !Number.isSafeInteger(qty) || qty < 1) throw Error('待售物品或數量無法核對。');
-      if (getLockReason(id, name, clean(li.textContent))) throw Error(name + ' 已上鎖，請先取消勾選。');
+      if (getLockReason(id, name, clean(li.textContent), li, usesNativeGuard)) throw Error(name + ' 已上鎖，請先取消勾選。');
       items.push({id, name, qty});
     }
     if (!items.length || items.length !== warehouseTotal(field, '直接賣掉')) throw Error('待售清單與遊戲總項數不同，請清除其他分類的勾選，再分批出售。');
@@ -197,6 +204,7 @@
       return leg && /^倉庫(?:\s*[（(]|$)/.test(clean(leg.textContent)) && visible(f);
     });
     for (const f of fields) {
+      const usesNativeGuard = hasWarehouseGuard(f);
       let bar = f.querySelector('[data-ro-wh-bar]');
       if (!bar) {
         bar = document.createElement('div');
@@ -212,6 +220,7 @@
         stSpan.dataset.roWhStatus = ''; stSpan.style.color = 'var(--roi-warning)';
         bar.append(
           mkBtn('💰 勾選本頁未鎖定項目 (上限100)', async () => {
+            const usesNativeGuard = hasWarehouseGuard(f);
             const lis = [...f.querySelectorAll('li')].filter(visible);
             const verb = clean(lis[0]?.querySelector('input[type="checkbox"]')?.getAttribute('aria-label')).split(' ')[0];
             let cnt = warehouseTotal(f, verb === '賣掉' ? '直接賣掉' : verb);
@@ -219,7 +228,10 @@
             for (const li of lis) {
               const cb = li.querySelector('input[type="checkbox"]');
               if (!cb || cb.disabled) continue;
-              if (li.dataset.roiWhLocked !== undefined) { if (cb.checked) { cb.click(); cnt--; } continue; }
+              const id = warehouseItemId(li);
+              const name = clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent);
+              if (!id || !name || !li.isConnected) continue;
+              if (getLockReason(id, name, clean(li.textContent), li, usesNativeGuard)) { if (cb.checked) { cb.click(); cnt--; } continue; }
               if (!cb.checked && cnt < 100) { cb.click(); if (++cnt % 15 === 0) await sleep(10); }
             }
           }, 'roi-btn-warn'),
@@ -240,8 +252,8 @@
         const name = clean(nameBtn.textContent), txt = clean(li.textContent);
         if (rescanCustom && !String(state.whAutoLocks[id] || '').startsWith('已載入攤位普通同規格掛牌') && state.whMarks[id] !== 'lock') setWarehouseEntry('autoLocks', id, null);
         if (instanceLockReasons.has(state.whAutoLocks[id])) { setWarehouseEntry('autoLocks', id, null); }
-        const reason = getLockReason(id, name, txt);
-        if (reason && reason !== '舊版自選保護' && !instanceLockReasons.has(reason) && !state.whMarks[id] && !state.whAutoLocks[id]) { setWarehouseEntry('autoLocks', id, reason); }
+        const reason = getLockReason(id, name, txt, li, usesNativeGuard);
+        if (reason && !reason.startsWith('遊戲保護：') && reason !== '舊版自選保護' && !instanceLockReasons.has(reason) && !state.whMarks[id] && !state.whAutoLocks[id]) { setWarehouseEntry('autoLocks', id, reason); }
         const saleChecked = reason && cb.checked && clean(cb.getAttribute('aria-label')).startsWith('賣掉 ');
         const signature = text => JSON.stringify([id, name, text, reason]);
         if (!saleChecked && warehouseRowSignatures.get(li) === signature(txt) &&
@@ -288,7 +300,7 @@
             e.preventDefault(); e.stopPropagation();
             const id = warehouseItemId(li);
             if (!id) return;
-            const nowLocked = Boolean(getLockReason(id, clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent), clean(li.textContent)));
+            const nowLocked = Boolean(getLockReason(id, clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent), clean(li.textContent), li, hasWarehouseGuard(f)));
             if (nowLocked && state.whMarks[id] !== 'lock' && isStarProtected(id)) {
               const status = li.closest('fieldset')?.querySelector('[data-ro-wh-status]');
               if (status) status.textContent = '這項物品受舊版自選保護。可到助手設定的「舊版倉庫自選」移除。';
@@ -304,7 +316,8 @@
         lBtn.dataset.roiWhBadge = locked ? 'lock' : 'unlock';
         const lbl = locked ? '🔒 已鎖' : '🔓';
         if (lBtn.textContent !== lbl) lBtn.textContent = lbl;
-        lBtn.title = locked ? `${name} (#${id})｜${reason}\n${reason === '舊版自選保護' ? '請至助手設定移除舊版自選' : '點擊解鎖'}` : `點擊鎖定 ${name}`;
+        lBtn.disabled = reason.startsWith('遊戲保護：');
+        lBtn.title = lBtn.disabled ? reason + '（請使用遊戲保護設定）' : locked ? `${name} (#${id})｜${reason}\n${reason === '舊版自選保護' ? '請至助手設定移除舊版自選' : '點擊解鎖'}` : `點擊鎖定 ${name}`;
         warehouseRowSignatures.set(li, signature(clean(li.textContent)));
       }
     }
@@ -357,7 +370,7 @@
       const itemId = warehouseItemId(li);
       const itemName = clean(li?.querySelector('button[aria-label$="的物品資訊"]')?.textContent);
       if (e.target.checked && itemId && state.whProtect && clean(e.target.getAttribute('aria-label')).startsWith('賣掉 ') &&
-          getLockReason(itemId, itemName, clean(li.textContent))) {
+          getLockReason(itemId, itemName, clean(li.textContent), li, hasWarehouseGuard(f))) {
         e.preventDefault(); e.stopImmediatePropagation(); return;
       }
     }

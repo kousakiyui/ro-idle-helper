@@ -16,7 +16,7 @@ const env = { document, state, getReactFiber: row => row.testFiber, clean: s => 
   priceOptions: { enabled: false }, ITEM_NAME_CACHE: new Map(), syncWarehouseCustomView() {}, setWarehouseSaleReview() {},
   savePrefs() {}, syncHudSettings() {}, findTownSearchUI: () => null, syncMktMount() {}, triggerNativeTownSearch() {}, sleep: () => Promise.resolve(),
   warehouseTotal: () => 1, setWarehouseEntry(field, id, v) { const k = { marks: 'whMarks', autoLocks: 'whAutoLocks', pins: 'whPins' }[field]; if (v === null) delete state[k][id]; else state[k][id] = v; } };
-const body = ['refreshWarehouse', 'getLockReason', 'warehouseItemId', 'readSaleItems'].map(slice).join('\n');
+const body = ['hasWarehouseGuard', 'refreshWarehouse', 'getLockReason', 'warehouseItemId', 'readSaleItems'].map(slice).join('\n');
 const pre = /warehouseRowSignatures/.test(src) ? 'const warehouseRowSignatures = new WeakMap(); let whSearchBusy = false;' : 'let whSearchBusy = false;';
 // 3.5.1.2 起 getLockReason 依賴 isStarProtected（單行 const），一併取出。
 const starLine = (/^\s*const isStarProtected = .*$/m.exec(src) || [''])[0];
@@ -71,5 +71,23 @@ check('舊版無圖示：無效數量仍阻擋出售', saleError()?.includes('�
 quantity.remove();
 item.sid = 'other-stack';
 check('舊版無圖示：倉庫列識別不一致時阻擋出售', saleError()?.includes('無法核對'));
+const settings = document.createElement('button');
+settings.setAttribute('aria-expanded', 'false');
+settings.textContent = '🛡 保護設定';
+document.body.prepend(settings);
+const cardRow = card.closest('li');
+const badge = document.createElement('span');
+badge.title = '卡片：不能手動賣給商店或丟棄';
+badge.setAttribute('aria-label', '卡片');
+cardRow.append(badge);
+state.whMarks['4001'] = 'neutral';
+document.querySelector('[data-ro-wh-bar] button').click();
+check('原生保護即時優先於本地解鎖，快選略過', !card.checked);
+api.refreshWarehouse();
+check('原生保護顯示為已鎖', cardRow.querySelector('[data-ro-lock]').disabled);
+badge.remove();
+delete state.whMarks['4001'];
+document.querySelector('[data-ro-wh-bar] button').click();
+check('原生取消卡片保護後立即可快選，舊快取不干擾', card.checked);
 console.log(ok ? 'ALL PASS' : 'SOME FAIL');
 if (!ok) process.exitCode = 1;

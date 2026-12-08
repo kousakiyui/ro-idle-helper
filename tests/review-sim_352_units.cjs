@@ -41,7 +41,7 @@ let ok = true; const check = (label, cond) => { console.log((cond ? 'PASS ' : 'F
     savePrefs() {}, syncHudSettings() {}, findTownSearchUI: () => null, syncMktMount() {}, triggerNativeTownSearch() {}, sleep: async () => {},
     warehouseTotal: () => 0, setWarehouseEntry() {}, bulkWhLock() {} };
   const api = new Function(...Object.keys(env), 'const warehouseRowSignatures = new WeakMap(); let whSearchBusy = false;' + constLine('isStarProtected') +
-    ['refreshWarehouse', 'getLockReason', 'warehouseItemId'].map(n => slice(n)).join('\n') + 'return { refreshWarehouse };')(...Object.values(env));
+    ['hasWarehouseGuard', 'refreshWarehouse', 'getLockReason', 'warehouseItemId'].map(n => slice(n)).join('\n') + 'return { refreshWarehouse };')(...Object.values(env));
   api.refreshWarehouse(); api.refreshWarehouse();
   const li = document.querySelector('li');
   check('倉庫 🔍 以 data-roi-wh-pin-search 標記且只有一顆', li.querySelectorAll('[data-roi-wh-pin-search]').length === 1);
