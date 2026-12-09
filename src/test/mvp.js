@@ -658,6 +658,9 @@
 
       @media (max-width: 560px) {
         #roi-helper-mvp-panel .toolbar { flex-direction: column; align-items: stretch; }
+        #roi-helper-mvp-panel .filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+        #roi-helper-mvp-panel .filters::-webkit-scrollbar { display: none; }
+        #roi-helper-mvp-panel .filter-chip { flex-shrink: 0; }
         #roi-helper-mvp-panel .search-wrap { max-width: none; }
         #roi-helper-mvp-panel .map-top { flex-wrap: wrap; }
       }
@@ -968,9 +971,10 @@
       .find((list) => visibleIgnoringAria(list) && !list.closest('[hidden],[inert],[aria-hidden="true"]'));
     function capture(list = findStatsList()) {
       const nativeName = nativeProfileName();
-      const snap = currentSnapshot(nativeName);
-      const profile = nativeName || snap?.character.name.trim() || '';
-      const api = profile && foregroundMvpSnapshot?.character.name?.trim() === profile ? foregroundMvpSnapshot : null;
+      const fgName = foregroundMvpSnapshot?.character?.name?.trim() || '';
+      const api = fgName && (!nativeName || fgName === nativeName) ? foregroundMvpSnapshot : null;
+      const snap = api ? null : currentSnapshot(nativeName);
+      const profile = nativeName || api?.character?.name?.trim() || snap?.character?.name?.trim() || '';
       if (profile && profile !== lastProfile) {
         lastProfile = profile;
         serverReadError = '';
@@ -1588,7 +1592,7 @@
     mountRotation();
     captureBackground();
     window.setInterval(() => { if (!document.hidden) captureBackground(); }, TIMING.mvpBackground);
-    document.addEventListener('visibilitychange', captureBackground);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) captureBackground(); });
     window.addEventListener('pagehide', captureBackground);
     document.addEventListener('click', event => {
       const control = event.target.closest?.('button, [role="tab"], a');

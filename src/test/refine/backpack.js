@@ -11,10 +11,12 @@
     return list && detail && host && list.parentElement === detail.parentElement ? { list, detail, anchor, host } : null;
   }
 
-  function readModernBackpack(view) {
+  function readModernBackpack(view, force = false) {
     const { list, detail, anchor, host } = view;
     const tree = currentFiberRoot(list);
-    const props = tree && getCommittedProps(list, (p) => p.label === '道具' && Array.isArray(p.items));
+    if (!tree) return null;
+    if (!force && bagMemo?.tree === tree && bagMemo.table === list && bagMemo.val.host.isConnected) return bagMemo.val;
+    const props = getCommittedProps(list, (p) => p.label === '道具' && Array.isArray(p.items));
     if (!props || !props.items.every((item) => Number.isSafeInteger(item?.st?.uid))) return null;
     let fiber = getReactFiber(list);
     let top = fiber;
@@ -54,7 +56,7 @@
     const inputs = [...document.querySelectorAll('input[aria-label="搜尋物品"]')].filter(visible);
     if (inputs.length !== 1) return null;
     const modern = findModernBackpack(inputs[0]);
-    if (modern) return readModernBackpack(modern);
+    if (modern) return readModernBackpack(modern, force);
     if (inputs[0].closest('[role="tabpanel"][aria-label="道具"]')) return null;
     let host = inputs[0].parentElement;
     while (host && host !== document.body && !host.querySelector('table.xp-table')) host = host.parentElement;

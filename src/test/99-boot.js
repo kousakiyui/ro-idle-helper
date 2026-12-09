@@ -23,8 +23,9 @@
     if (document.hidden) return;
     ensureHUD(); updateHUD();
     if (Date.now() - lastRouterAt > 1200) refreshRareHelper();
-    const itemGroup = document.querySelector('[role="group"][aria-label="道具設定的複製與匯出匯入"]');
-    if (itemGroup) lootSyncPanels.get(itemGroup)?.();
+    const itemGroup = document.querySelector(lootItemGroupSelector);
+    const lootAnchor = document.querySelector(lootOpenKoreSelector) ?? itemGroup;
+    if (lootAnchor) lootSyncPanels.get(lootAnchor)?.(itemGroup);
   }, TIMING.hudRefresh);
   setInterval(pollChars, charPollInterval);
 })();

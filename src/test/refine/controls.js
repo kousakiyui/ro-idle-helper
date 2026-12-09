@@ -66,6 +66,7 @@
         const el = panel.querySelector('[role=status]');
         el.textContent = msg;
         if (isError || /^已停止|^偏好儲存失敗/.test(String(msg))) el.dataset.state = 'error';
+        else if (supplySession) el.dataset.state = 'running';
         else delete el.dataset.state;
       };
       const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message, true);}};
@@ -74,7 +75,7 @@
       mode.value = preferences.mode;
       const background = get('roi-refine-background');
       background.checked = preferences.background;
-      let currentMode = mode.value, hammerUid = null;
+      let currentMode = mode.value, hammerUid = null, smithSeq = 0;
       const savePreferences=()=>{
         if (panel.dataset.actor !== String(state.activeCharId)) return;
         if (supplySession) {
@@ -205,7 +206,7 @@
         }
       };
       mode.onchange=invoke(async()=>{
-        if(supplySession) {mode.value=currentMode;return;}
+        if(supplySession) {mode.value=currentMode;status('精煉進行中，請先停止再變更執行方式');return;}
         savePreferences();
         await applyMethod();
       });
@@ -219,9 +220,11 @@
         }
       };
       get('start').onclick=invoke(async()=>{
+        if(supplySession) return;
         const opts={mode:mode.value,background:background.checked,source:source.value,id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked,...readFilters()};
         if(!opts.id || ![opts.min,opts.max,opts.target].every(Number.isInteger) || opts.target<1 || opts.target>10 || opts.min<0 || opts.max>9 || opts.max<opts.min || opts.min>=opts.target) throw Error('請先讀取裝備並確認精煉範圍');
         const bag=readBackpackContext(true);
+        const startBtn=get('start');
         if(mode.value==='smith') {
           if(!bag || panel.dataset.actor!==String(state.activeCharId)) throw Error('無法確認目前角色');
           const skill=bag.s.character.skills?.WS_WEAPONREFINE || 0;
@@ -232,18 +235,33 @@
             (x.refine||0)>=opts.min && (x.refine||0)<=opts.max && (x.refine||0)<opts.target).map(x=>x.uid);
           if(!uids.length) throw Error('目前背包沒有符合條件的武器');
           const strategy=get('mode').value;
-          await beginSupplyRun(bag,{skill:true,background:opts.background,uids:strategy==='single'?[uids.includes(hammerUid)?hammerUid:uids[0]]:uids,
-            target:opts.target,repeat:strategy==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
-        } else await beginSupplyRun(bag,opts,status);
+          startBtn.disabled=true;
+          try {
+            await beginSupplyRun(bag,{skill:true,background:opts.background,uids:strategy==='single'?[uids.includes(hammerUid)?hammerUid:uids[0]]:uids,
+              target:opts.target,repeat:strategy==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
+          } finally {
+            startBtn.disabled=Boolean(supplySession);
+          }
+        } else {
+          startBtn.disabled=true;
+          try {
+            await beginSupplyRun(bag,opts,status);
+          } finally {
+            startBtn.disabled=Boolean(supplySession);
+          }
+        }
       });
       panel.showSmith=async uid=>{
         if(supplySession) throw Error('精煉進行中，請先停止');
         const bag=readBackpackContext(true);
         const item=bag?.s.inventory.find(x=>x.uid===uid);
-        if(!item || !bag.s.character.skills?.WS_WEAPONREFINE) return;
-        hammerUid=uid; panel.open=true; search.value=''; mode.value='smith';
+        const skill=bag?.s.character.skills?.WS_WEAPONREFINE || 0;
+        if(!item || !skill) return;
+        const seq=++smithSeq;
+        hammerUid=uid; search.value=''; mode.value='smith'; source.value=activeSource='backpack'; panel.open=true;
         await applyMethod();
-        if(!panel.isConnected || panel.dataset.actor!==String(state.activeCharId) || mode.value!=='smith')return;
+        if(seq!==smithSeq || supplySession || !panel.isConnected || panel.dataset.actor!==String(state.activeCharId) || mode.value!=='smith')return;
+        if(+get('target').value<=(item.refine||0)) get('target').value=String(Math.min(skill,(item.refine||0)+1));
         get('item').value=String(item.itemId);
         get('item').dispatchEvent(new Event('change'));
         if(!get('item').value) status('這把武器未符合目前的納入條件');

@@ -55,6 +55,9 @@
     }
   }
 
+  const favoriteRowCache = new WeakMap();
+  const favoriteBtnSig = new WeakMap();
+
   function refreshWarehouseFavorites() {
     if (state.quickFavorites === false) {
       document.querySelectorAll('[data-roi-quick-favorite]').forEach(button => button.remove());
@@ -71,7 +74,16 @@
       const list = modern || classic?.querySelector(':scope > ul');
       if (!list) continue;
       for (const info of list.querySelectorAll('button[aria-label$="的物品資訊"]')) {
-        const row = warehouseFavoriteRow(info);
+        const label = info.getAttribute('aria-label') || '';
+        const fiber = getReactFiber(info);
+        const cached = favoriteRowCache.get(info);
+        let row;
+        if (cached && cached.fiber === fiber && cached.label === label && cached.stored === view.stored) {
+          row = cached.row;
+        } else {
+          row = warehouseFavoriteRow(info);
+          favoriteRowCache.set(info, { fiber, label, stored: view.stored, row });
+        }
         if (!row?.id) continue;
         let button = info.nextElementSibling;
         if (!button?.hasAttribute('data-roi-quick-favorite')) {
@@ -79,7 +91,9 @@
           button.type = 'button';
           button.dataset.roiQuickFavorite = '';
           button.className = 'xp-btn small';
-          if (modern && info.classList.contains('absolute')) button.style.cssText = 'position:absolute;right:0;bottom:0;z-index:1;';
+          if (modern && info.classList.contains('absolute')) {
+            button.style.cssText = 'position:absolute;right:2px;bottom:2px;z-index:1;opacity:.88;border-radius:4px;padding:0 4px;line-height:1.2;';
+          }
           button.onclick = event => {
             event.stopPropagation();
             void toggleWarehouseFavorite(button, info, filter).catch(error => log('warehouse', '快速收藏已停止', error.message));
@@ -87,10 +101,15 @@
           info.after(button);
         }
         const selected = fav.has(row.id);
+        const sig = (selected ? '1|' : '0|') + label;
+        if (favoriteBtnSig.get(button) === sig) continue;
+        favoriteBtnSig.set(button, sig);
         const icon = selected ? '★' : '☆';
         if (button.textContent !== icon) button.textContent = icon;
         button.setAttribute('aria-pressed', String(selected));
-        button.title = (selected ? '取消收藏' : '加入收藏') + '：' + info.getAttribute('aria-label').replace(/\s*的物品資訊$/, '');
+        button.style.color = selected ? 'var(--roi-warning)' : '';
+        button.style.background = selected ? 'var(--roi-warn-soft)' : '';
+        button.title = (selected ? '取消收藏' : '加入收藏') + '：' + label.replace(/\s*的物品資訊$/, '');
         button.setAttribute('aria-label', button.title);
       }
     }

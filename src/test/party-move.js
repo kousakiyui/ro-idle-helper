@@ -272,24 +272,35 @@
   function showPartyMoveDialog(plan, mapNames, signal) {
     const mapLabel = (id) => mapNames.get(id) ? `${mapNames.get(id)}（${id}）` : id;
     return new Promise((resolve) => {
+      const opener = document.activeElement;
       const dlg = document.createElement('dialog');
+      dlg.className = 'roi-dialog';
       dlg.dataset.roiPartyMoveDialog = '';
-      dlg.style.cssText = 'width:min(560px,calc(100vw - 24px));max-height:80vh;padding:16px 18px;background:var(--roi-surface);color:var(--roi-text);border:1px solid var(--roi-frame);border-radius:var(--roi-radius);box-shadow:0 16px 48px var(--roi-shadow);font-size:13px;';
-      dlg.append(element('div', `🚩 全隊移到 ${mapLabel(plan.target)}`, 'font-weight:bold;font-size:15px;color:var(--roi-info);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:8px;'));
-      const list = element('div', null, 'max-height:46vh;overflow:auto;margin-bottom:10px;border:1px solid var(--roi-edge);border-radius:6px;padding:6px 10px;background:var(--roi-inset);');
+      const head = element('div', `🚩 全隊移到 ${mapLabel(plan.target)}`);
+      head.className = 'roi-dialog-head';
+      const body = element('div');
+      body.className = 'roi-dialog-body';
+      const list = element('div');
+      list.className = 'roi-pm-list';
       for (const r of plan.rows) {
-        const row = element('div', null, 'display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px dashed var(--roi-edge)');
+        const row = element('div');
+        row.className = 'roi-pm-row';
         const who = `${r.name}${r.self ? '（你）' : ''}${r.baseLv ? ` Lv${r.baseLv}` : ''}`;
         const st = !r.ours ? '非本帳號，不動' : r.vending ? '擺攤中，不動' : r.running ? '掛機中 → 停止後移動' : '停止 → 移動';
-        row.append(element('span', who), element('span', `${mapLabel(r.mapId)} → ${r.move ? mapLabel(plan.target) : '—'}`, 'color:var(--roi-text)'), element('b', st, `color:${r.move ? 'var(--roi-success)' : 'var(--roi-muted)'};white-space:nowrap`));
+        const whoEl = element('span', who); whoEl.className = 'roi-pm-who';
+        const pathEl = element('span', `${mapLabel(r.mapId)} → ${r.move ? mapLabel(plan.target) : '—'}`); pathEl.className = 'roi-pm-path';
+        const pill = element('b', st); pill.className = 'roi-pill'; pill.dataset.tone = r.move ? 'ok' : 'muted';
+        row.append(whoEl, pathEl, pill);
         list.append(row);
       }
-      dlg.append(list);
-      dlg.append(element('div', '等待本帳號隊員停止掛機後，會切換到目標地圖並重新開始掛機。', 'font-size:12px;margin-bottom:10px;'));
-      const btns = element('div', null, 'display:flex;justify-content:flex-end;gap:8px;');
-      const cancel = element('button', '取消'); cancel.type = 'button'; cancel.className = 'xp-btn small';
-      const ok = element('button', '確定移動'); ok.type = 'button'; ok.className = 'xp-btn small primary';
-      btns.append(cancel, ok); dlg.append(btns);
+      const hint = element('div', '等待本帳號隊員停止掛機後，會切換到目標地圖並重新開始掛機。', 'font-size:var(--roi-fs-md);color:var(--roi-muted);');
+      body.append(list, hint);
+      const btns = element('div');
+      btns.className = 'roi-dialog-foot';
+      const cancel = element('button', '取消'); cancel.type = 'button'; cancel.className = 'roi-btn';
+      const ok = element('button', '確定移動'); ok.type = 'button'; ok.className = 'roi-btn roi-btn-primary';
+      btns.append(cancel, ok);
+      dlg.append(head, body, btns);
       let confirmed = false, done = false;
       // Esc 會觸發 close；按鈕直接收尾。任何路徑都只移除一次、只回覆一次。
       const finish = () => {
@@ -298,6 +309,7 @@
         signal.removeEventListener('abort', finish);
         if (dlg.open && typeof dlg.close === 'function') dlg.close();
         dlg.remove();
+        if (opener?.isConnected) opener.focus?.({ preventScroll: true });
         resolve(confirmed);
       };
       if (signal.aborted) return finish();
@@ -385,6 +397,7 @@
     if (btn.disabled || partyMoveActive || document.hidden) return;
     btn.disabled = true;
     out.replaceChildren();
+    delete out.dataset.state;
     try {
       const group = partyMapGroup();
       if (!group) throw Error('請先開啟掛機設定的地圖選單');
@@ -403,6 +416,7 @@
         });
       if (result.cancelled) { status.textContent = '已取消'; return; }
       status.textContent = result.ok ? '🎉 全隊移動完成' : '⚠️ 全隊移動沒有全部完成，請看下方明細';
+      out.dataset.state = result.ok ? 'ok' : 'warn';
       for (const line of result.lines) out.append(element('div', line));
       alertUser(result.ok ? '🚩 全隊移動完成' : '⚠️ 全隊移動未完成', result.lines.slice(0, 6).join('\n'), !result.ok);
     } catch (e) {
@@ -418,13 +432,14 @@
     let bar = bars.shift();
     bars.forEach((b) => b.remove());
     if (!bar) {
-      bar = element('div', null, 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0;font-size:12px;');
+      bar = element('div', null, 'margin:6px 0;');
+      bar.className = 'roi-toolbar';
       bar.dataset.roiPartyMoveBar = '';
-      const btn = element('button', '🚩 全隊移到此地圖'); btn.type = 'button'; btn.className = 'xp-btn small'; btn.dataset.roiPartyMove = '';
+      const btn = element('button', '🚩 全隊移到此地圖'); btn.type = 'button'; btn.className = 'roi-btn roi-btn-sm'; btn.dataset.roiPartyMove = '';
       btn.title = '把同隊的自己角色停止、換到這張地圖，再一起開始掛機';
-      const stop = element('button', '取消'); stop.type = 'button'; stop.className = 'xp-btn small'; stop.dataset.roiPartyMoveCancel = ''; stop.hidden = true;
+      const stop = element('button', '取消'); stop.type = 'button'; stop.className = 'roi-btn roi-btn-sm roi-btn-danger'; stop.dataset.roiPartyMoveCancel = ''; stop.hidden = true;
       const status = element('span', null, 'color:var(--roi-info)'); status.dataset.roiPartyMoveStatus = '';
-      const out = element('div', null, 'flex-basis:100%;font-size:11.5px;line-height:1.5'); out.dataset.roiPartyMoveResult = '';
+      const out = element('div', null, 'flex-basis:100%;'); out.className = 'roi-status'; out.dataset.roiPartyMoveResult = '';
       btn.onclick = () => { void startPartyMove(bar); };
       bar.append(btn, stop, status, out);
     }

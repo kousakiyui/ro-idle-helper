@@ -4,6 +4,27 @@
   let mktFavs = new Set(readValidatedSetting('roi-favorites-v1', validateFavorites, []));
   const mktPanel = document.createElement('fieldset');
   mktPanel.className = 'xp-group'; mktPanel.dataset.roiMarketBrowser = ''; mktPanel.style.cssText = 'grid-column:1/-1;min-width:0;'; mktPanel.hidden = true;
+  if (!document.querySelector('style[data-roi-market-style]')) {
+    const mktStyle = document.createElement('style');
+    mktStyle.dataset.roiMarketStyle = '';
+    mktStyle.textContent = `
+      .roi-mkt-head, .roi-mkt-row { display:grid; grid-template-columns:minmax(220px,1fr) 165px 55px 140px; gap:6px; padding:6px 10px; align-items:center; font-size:12px; }
+      .roi-mkt-head { position:sticky; top:0; z-index:1; background:var(--roi-panel); border-bottom:1px solid var(--roi-edge); color:var(--roi-muted); font-size:11px; font-weight:700; }
+      .roi-mkt-row { border-bottom:1px solid var(--roi-divider); }
+      .roi-mkt-row > :nth-child(2), .roi-mkt-row > :nth-child(3) { font-variant-numeric:tabular-nums; }
+      @media (max-width:680px) {
+        .roi-mkt-head { display:none; }
+        .roi-mkt-row { grid-template-columns:minmax(0,1fr) auto; row-gap:4px; }
+        .roi-mkt-row > :nth-child(1) { grid-column:1; }
+        .roi-mkt-row > :nth-child(2) { grid-column:2; }
+        .roi-mkt-row > :nth-child(3) { grid-column:2; grid-row:2; font-size:11px; color:var(--roi-muted); }
+        .roi-mkt-row > :nth-child(4) { grid-column:1; grid-row:2; font-size:11px; }
+      }
+      #roi-mkt-tabs [aria-pressed="true"] { background:var(--roi-selected); border-color:var(--roi-frame); color:var(--roi-title-text); font-weight:700; }
+      .roi-flash-highlight { outline:2px solid var(--roi-warning) !important; background:var(--roi-warn-soft) !important; }
+    `;
+    (document.head || document.documentElement).append(mktStyle);
+  }
 
   const upperFoldBtn = document.createElement('button');
   upperFoldBtn.type = 'button'; upperFoldBtn.className = 'xp-btn small'; upperFoldBtn.dataset.roiUpperFold = ''; upperFoldBtn.style.marginLeft = '8px';
@@ -125,7 +146,7 @@
     const list = element('div', null, `display:flex;flex-direction:column;gap:3px;font-size:${fontSize};line-height:1.45;`);
     for (const item of items) {
       if (item.type === 'meta') {
-        const metaEl = element('div', `📋 ${item.text}`, 'color:var(--roi-info);font-size:10.5px;padding-bottom:3px;margin-bottom:1px;border-bottom:1px dashed rgba(148,163,184,0.2);');
+        const metaEl = element('div', `📋 ${item.text}`, 'color:var(--roi-info);font-size:10.5px;padding-bottom:3px;margin-bottom:1px;border-bottom:1px dashed var(--roi-divider);');
         list.append(metaEl);
       } else if (item.type === 'refine') {
         const isCur = currentRefine > 0 && currentRefine === item.refineLv;
@@ -133,7 +154,7 @@
           'div',
           `${isCur ? '▶ ' : '• '}${item.text}`,
           isCur
-            ? 'color:var(--roi-warning);font-weight:bold;background:rgba(250,204,21,0.14);padding:2px 6px;border-radius:4px;border-left:2px solid #facc15;'
+            ? 'color:var(--roi-warning);font-weight:bold;background:var(--roi-warn-soft);padding:2px 6px;border-radius:4px;border-left:2px solid var(--roi-warning);'
             : item.active
               ? 'color:var(--roi-success);padding-left:4px;'
               : 'color:var(--roi-muted);padding-left:4px;'
@@ -180,9 +201,9 @@
 
     const hasCards = cards.length > 0;
     const isRefined = (data.refine || 0) > 0;
-    tooltip.style.borderColor = hasCards ? 'var(--roi-warning)' : isRefined ? 'var(--roi-info)' : 'rgba(56,189,248,0.75)';
-    const header = element('div', null, 'display:flex;align-items:center;gap:9px;border-bottom:1px solid rgba(148,163,184,0.28);padding-bottom:8px;margin-bottom:8px;');
-    const iconWrap = element('div', null, `position:relative;width:34px;height:34px;display:flex;align-items:center;justify-content:center;background:var(--roi-panel);border-radius:8px;border:1px solid ${hasCards ? 'var(--roi-warning)' : isRefined ? 'var(--roi-info)' : '#334155'};flex-shrink:0;`);
+    tooltip.style.borderColor = hasCards ? 'var(--roi-warning)' : isRefined ? 'var(--roi-info)' : 'var(--roi-frame)';
+    const header = element('div', null, 'display:flex;align-items:center;gap:9px;border-bottom:1px solid var(--roi-divider);padding-bottom:8px;margin-bottom:8px;');
+    const iconWrap = element('div', null, `position:relative;width:34px;height:34px;display:flex;align-items:center;justify-content:center;background:var(--roi-panel);border-radius:8px;border:1px solid ${hasCards ? 'var(--roi-warning)' : isRefined ? 'var(--roi-info)' : 'var(--roi-edge-soft)'};flex-shrink:0;`);
     const icon = element('img', null, 'width:26px;height:26px;object-fit:contain;');
     icon.src = `/client/item/${numId}.png`;
     iconWrap.append(icon);
@@ -190,7 +211,7 @@
     const titleLine = element('div', data.name || data.base || dbInfo.name || `道具 #${numId}`, `font-weight:bold;font-size:13.5px;color:${hasCards ? 'var(--roi-warning)' : isRefined ? 'var(--roi-info)' : 'var(--roi-text)'};line-height:1.3;`);
     titleLine.append(element('small', ` #${numId}`, 'color:var(--roi-muted);font-weight:normal;'));
     const subLine = element('div', null, 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:11px;color:var(--roi-muted);margin-top:2px;');
-    const typePill = element('span', SUB_LABELS[sub] || CAT_TABS[cat] || cat, 'background:rgba(245,158,11,0.16);color:var(--roi-warning);border:1px solid rgba(245,158,11,0.35);padding:0 5px;border-radius:4px;font-weight:bold;');
+    const typePill = element('span', SUB_LABELS[sub] || CAT_TABS[cat] || cat, 'background:var(--roi-warn-soft);color:var(--roi-warning);border:1px solid color-mix(in srgb,var(--roi-warning) 40%,var(--roi-edge));padding:0 5px;border-radius:4px;font-weight:bold;');
     subLine.append(typePill);
     const wLv = dbInfo.wLv || (cat === 'weapon' ? WLV_MAP.get(numId) : null);
     if (wLv) subLine.append(element('span', `Lv.${wLv}武器`, 'color:var(--roi-text);'));
@@ -201,7 +222,7 @@
     nodes.push(header);
 
     if (dbInfo.atk || dbInfo.matk || dbInfo.def || dbInfo.mdef || dbInfo.desc || data.rawSpecText) {
-      const statBox = element('div', null, 'background:var(--roi-panel);padding:7px 9px;border-radius:7px;margin-bottom:7px;border:1px solid var(--roi-edge);font-size:11.5px;');
+      const statBox = element('div', null, 'background:var(--roi-panel);padding:7px 9px;border-radius:7px;margin-bottom:7px;border:1px solid var(--roi-edge-soft);font-size:11.5px;');
       const statParts = [
         dbInfo.atk ? `⚔️ ATK ${dbInfo.atk}` : '',
         dbInfo.matk ? `🔮 MATK ${dbInfo.matk}` : '',
@@ -210,7 +231,7 @@
       ].filter(Boolean);
       if (statParts.length) statBox.append(element('div', statParts.join(' ｜ '), 'color:var(--roi-text);font-weight:bold;margin-bottom:5px;'));
       if (dbInfo.desc) renderDescBlock(statBox, dbInfo.desc, Number(data.refine) || 0, 'var(--roi-text)', '11px');
-      if (data.rawSpecText) statBox.append(element('div', `✨ ${data.rawSpecText}`, 'color:var(--roi-success);font-size:11px;margin-top:4px;padding-top:3px;border-top:1px dashed rgba(148,163,184,0.2);'));
+      if (data.rawSpecText) statBox.append(element('div', `✨ ${data.rawSpecText}`, 'color:var(--roi-success);font-size:11px;margin-top:4px;padding-top:3px;border-top:1px dashed var(--roi-divider);'));
       nodes.push(statBox);
     }
 
@@ -219,11 +240,11 @@
       nodes.push(element('div', `💎 插槽 ${maxSlots} 洞（目前清單未提供插卡明細）`, 'font-size:11px;color:var(--roi-info);margin-bottom:6px;'));
     }
     if (maxSlots > 0 && data.cardsKnown !== false) {
-      const cardBox = element('div', null, 'background:var(--roi-panel);padding:7px 9px;border-radius:7px;border:1px solid rgba(250,204,21,0.35);margin-bottom:7px;');
+      const cardBox = element('div', null, 'background:var(--roi-panel);padding:7px 9px;border-radius:7px;border:1px solid color-mix(in srgb,var(--roi-warning) 40%,var(--roi-edge));margin-bottom:7px;');
       const cardHeader = element('div', null, 'display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--roi-warning);margin-bottom:5px;font-weight:bold;');
       cardHeader.append(
         element('span', `💎 卡片插槽 (${cards.length} / ${maxSlots})`),
-        element('span', cards.length ? '已插卡強化' : '尚未插卡', `font-size:10px;padding:1px 5px;border-radius:4px;background:${cards.length ? 'rgba(250,204,21,0.18)' : 'rgba(100,116,139,0.2)'};color:${cards.length ? 'var(--roi-warning)' : 'var(--roi-muted)'};`)
+        element('span', cards.length ? '已插卡強化' : '尚未插卡', `font-size:10px;padding:1px 5px;border-radius:4px;background:${cards.length ? 'var(--roi-warn-soft)' : 'var(--roi-inset)'};color:${cards.length ? 'var(--roi-warning)' : 'var(--roi-muted)'};`)
       );
       cardBox.append(cardHeader);
       for (let idx = 0; idx < maxSlots; idx++) {
@@ -231,7 +252,7 @@
         if (cid) {
           const cInfo = resolveItemMeta(cid);
           const cName = cInfo.name || ITEM_NAME_CACHE.get(cid) || `卡片 #${cid}`;
-          const cRow = element('div', null, `display:flex;align-items:flex-start;gap:6px;padding:4px 0;${idx ? 'border-top:1px dashed #334155;' : ''}`);
+          const cRow = element('div', null, `display:flex;align-items:flex-start;gap:6px;padding:4px 0;${idx ? 'border-top:1px dashed var(--roi-divider);' : ''}`);
           const cIcon = element('img', null, 'width:18px;height:18px;object-fit:contain;margin-top:1px;flex-shrink:0;');
           cIcon.src = `/client/item/${cid}.png`;
           const cDetail = element('div', null, 'flex:1;min-width:0;');
@@ -247,7 +268,7 @@
           cRow.append(cIcon, cDetail);
           cardBox.append(cRow);
         } else {
-          const emptyRow = element('div', null, `display:flex;align-items:center;gap:6px;padding:3px 0;color:var(--roi-muted);font-size:11px;${idx ? 'border-top:1px dashed var(--roi-edge);' : ''}`);
+          const emptyRow = element('div', null, `display:flex;align-items:center;gap:6px;padding:3px 0;color:var(--roi-muted);font-size:11px;${idx ? 'border-top:1px dashed var(--roi-divider);' : ''}`);
           emptyRow.append(element('span', '◇', 'color:var(--roi-muted);'), element('span', `空插槽 [${idx + 1}]（未插卡）`));
           cardBox.append(emptyRow);
         }
@@ -256,7 +277,7 @@
     }
 
     if (data.price) {
-      const foot = element('div', null, 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.22);font-size:11px;color:var(--roi-muted);');
+      const foot = element('div', null, 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:6px;border-top:1px solid var(--roi-divider);font-size:11px;color:var(--roi-muted);');
       const sellerText = `🏪 ${data.seller || '露天攤位'}${data.city ? ` (${TOWN_NAMES[data.city] || data.city})` : ''}`;
       const priceText = data.qty && data.qty > 1
         ? `單價 ${data.price.toLocaleString()} Z × ${data.qty} = ${(data.price * data.qty).toLocaleString()} Z`
@@ -274,15 +295,15 @@
   mktPanel.innerHTML = `
     <legend class="legend" id="roi-mkt-leg">🏪 商品分類與比價 </legend>
     <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;">
-      <input type="search" id="roi-mkt-q" class="xp-input" aria-label="篩選已載入的商品或插卡" placeholder="搜尋商品或插卡名稱">
-      <select id="roi-mkt-sort" class="xp-input" aria-label="商品排序"><option value="asc">價格低到高</option><option value="desc">價格高到低</option><option value="name">名稱</option></select>
-      <label><input type="checkbox" id="roi-mkt-min" checked> 同規格最低</label>
-      <label><input type="checkbox" id="roi-mkt-favorites"> 只看收藏</label>
+      <input type="search" id="roi-mkt-q" class="roi-input" aria-label="篩選已載入的商品或插卡" placeholder="搜尋商品或插卡名稱">
+      <select id="roi-mkt-sort" class="roi-select" aria-label="商品排序"><option value="asc">價格低到高</option><option value="desc">價格高到低</option><option value="name">名稱</option></select>
+      <label class="roi-chip"><input type="checkbox" id="roi-mkt-min" checked> 同規格最低</label>
+      <label class="roi-chip"><input type="checkbox" id="roi-mkt-favorites"> 只看收藏</label>
     </div>
     <div role="group" aria-label="商品分區" id="roi-mkt-tabs" style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;"></div>
-    <label id="roi-mkt-sub-wrap" hidden>細分類 <select id="roi-mkt-sub" class="xp-input"></select></label>
-    <div id="roi-mkt-status" style="font-size:11px;color:var(--roi-info);margin-bottom:5px;">目前城鎮攤位快照｜指到裝備可看精煉加成與插卡詳情，點 🔍 可切回原生購買</div>
-    <div id="roi-mkt-rows" style="max-height:60vh;overflow:auto;border:1px solid var(--roi-edge);border-radius:6px;background:var(--roi-surface);color:var(--roi-text);"></div>
+    <label id="roi-mkt-sub-wrap" style="display:inline-flex;align-items:center;gap:6px;margin-bottom:6px;font-size:12px;" hidden>細分類 <select id="roi-mkt-sub" class="roi-select"></select></label>
+    <div id="roi-mkt-status" class="roi-status" data-tone="info" style="margin-bottom:6px;">目前城鎮攤位快照｜指到裝備可看精煉加成與插卡詳情，點 🔍 可切回原生購買</div>
+    <div id="roi-mkt-rows" style="max-height:60vh;overflow:auto;border:1px solid var(--roi-edge);border-radius:var(--roi-radius-sm);background:var(--roi-surface);color:var(--roi-text);"></div>
   `;
 
   const mktRowsBox = mktPanel.querySelector('#roi-mkt-rows');
@@ -295,7 +316,7 @@
   for (const [id, label] of Object.entries(CAT_TABS)) {
     const button = element('button', label);
     button.type = 'button';
-    button.className = 'xp-btn small';
+    button.className = 'roi-chip';
     button.dataset.cid = id;
     button.onclick = () => {
       marketCategory = id;
@@ -423,7 +444,6 @@
       const id = button.dataset.cid;
       button.textContent = CAT_TABS[id] + ' (' + (id === 'all' ? pool.length : counts.get(id) || 0) + ')';
       button.setAttribute('aria-pressed', String(id === marketCategory));
-      button.style.outline = id === marketCategory ? '2px solid var(--roi-info)' : '';
     }
     const subs = CAT_SUBS[marketCategory];
     marketSub.parentElement.hidden = !subs;
@@ -440,12 +460,12 @@
     const rows = shown.slice(0, 120).map((r) => {
       const age = Math.floor((Date.now() - r.seen) / 60000);
       const src = r.source === 'cross' ? `·搜尋${age < 1 ? '剛剛' : age + '分前'}` : '';
-      const row = element('div', null, 'display:grid;grid-template-columns:minmax(240px,1fr) 165px 55px 140px;gap:6px;padding:6px 10px;border-bottom:1px solid var(--roi-edge)55;align-items:center;font-size:12px');
+      const row = element('div');
       row.className = 'roi-mkt-row';
       row.dataset.rkey = r.key;
       const item = element('span', null, 'display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap');
       const fav = element('button', mktFavs.has(r.id) ? '★' : '☆', mktFavs.has(r.id) ? 'color:var(--roi-warning)' : '');
-      fav.type = 'button'; fav.className = 'xp-btn small'; fav.dataset.act = 'fav';
+      fav.type = 'button'; fav.className = 'roi-btn roi-btn-sm'; fav.dataset.act = 'fav';
       const img = element('img', null, 'width:21px;height:21px;object-fit:contain');
       img.src = `/client/item/${r.id}.png`; img.loading = 'lazy';
       const clip = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
@@ -456,14 +476,26 @@
       const money = element('span', r.price.toLocaleString() + ' Z', getMoneyColorVars(r.price));
       money.className = 'roi-mc-text';
       const find = element('button', '🔍', 'margin-left:4px');
-      find.type = 'button'; find.className = 'xp-btn small'; find.dataset.act = 'find'; find.title = '切回原生攤位定位購買 / 跨城搜尋';
+      find.type = 'button'; find.className = 'roi-btn roi-btn-sm'; find.dataset.act = 'find'; find.title = '切回原生攤位定位購買 / 跨城搜尋';
       price.append(money, find);
       const seller = element('span', r.seller, clip);
       seller.append(element('small', ` (${TOWN_NAMES[r.city] || r.city}${src})`, 'color:var(--roi-info)'));
       row.append(item, price, element('span', '剩 ' + r.qty, 'text-align:right'), seller);
       return row;
     });
-    mktRowsBox.replaceChildren(...(rows.length ? rows : [element('div', '無符合商品', 'padding:16px;text-align:center;color:var(--roi-muted)')]));
+    if (rows.length) {
+      const head = element('div');
+      head.className = 'roi-mkt-head';
+      head.append(
+        element('span', '商品'),
+        element('span', '單價', 'text-align:right'),
+        element('span', '庫存', 'text-align:right'),
+        element('span', '攤主與城鎮')
+      );
+      mktRowsBox.replaceChildren(head, ...rows);
+    } else {
+      mktRowsBox.replaceChildren(element('div', '無符合商品', 'padding:16px;text-align:center;color:var(--roi-muted)'));
+    }
   }
 
   let lastHoveredTarget = null;

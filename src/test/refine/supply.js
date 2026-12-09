@@ -25,33 +25,55 @@
   }
   function syncRefineProgress() {
     if (document.hidden) return;
+    const panel = document.querySelector('[data-roi-supply]');
+    const startBtn = panel?.querySelector('[data-start]');
+    if (startBtn) startBtn.disabled = Boolean(supplySession);
     const previous = document.querySelector('[data-roi-refine-progress]');
     if (!refineProgress || Number(state.activeCharId) !== refineProgress.actor) {
       if (previous) previous.hidden = true;
       return;
     }
     if (previous) previous.hidden = false;
-    const panel = document.querySelector('[data-roi-supply]');
+    const running = Boolean(supplySession && supplySession.actor === refineProgress.actor);
     const status = panel?.querySelector('[role="status"]');
-    if (status && status.textContent !== refineProgress.message) status.textContent = refineProgress.message;
+    if (status) {
+      if (status.textContent !== refineProgress.message) status.textContent = refineProgress.message;
+      if (running) status.dataset.state = 'running';
+      else if (/^已停止|^偏好儲存失敗/.test(refineProgress.message)) status.dataset.state = 'error';
+      else delete status.dataset.state;
+    }
     const card = document.getElementById('ro-hud-card');
     if (!card) return;
     let box = card.querySelector('[data-roi-refine-progress]');
     if (!box) {
       box = document.createElement('div');
       box.dataset.roiRefineProgress = '';
-      const text = document.createElement('span'), stop = document.createElement('button');
+      const text = document.createElement('span'), stop = document.createElement('button'), close = document.createElement('button');
       text.setAttribute('role', 'status');
       stop.type = 'button'; stop.className = 'roi-btn roi-btn-danger roi-rf-btn'; stop.textContent = '停止精煉';
+      stop.dataset.roiRefineStop = '';
       stop.onclick = () => {
         if (supplySession?.actor === Number(state.activeCharId)) supplySession.stop = true;
       };
-      box.append(text, stop);
+      close.type = 'button'; close.className = 'roi-btn roi-btn-ghost roi-rf-btn'; close.textContent = '×';
+      close.title = '關閉精煉進度'; close.setAttribute('aria-label', '關閉精煉進度');
+      close.dataset.roiRefineDismiss = '';
+      close.onclick = () => {
+        if (supplySession && supplySession.actor === refineProgress?.actor) return;
+        refineProgress = null;
+        syncRefineProgress();
+      };
+      box.append(text, stop, close);
       card.append(box);
     }
     const text = box.querySelector('span');
     if (text.textContent !== refineProgress.message) text.textContent = refineProgress.message;
-    box.querySelector('button').hidden = !supplySession || supplySession.actor !== refineProgress.actor;
+    if (running) box.dataset.state = 'running';
+    else delete box.dataset.state;
+    const stopBtn = box.querySelector('[data-roi-refine-stop]') || box.querySelector('button');
+    const closeBtn = box.querySelector('[data-roi-refine-dismiss]');
+    if (stopBtn) stopBtn.hidden = !running;
+    if (closeBtn) closeBtn.hidden = running;
   }
   const REFINE_SPEC_IGNORE = new Set(['uid', 'sid', 'qty', 'locked', 'sellOk']);
   function refineCanonicalJson(v) {

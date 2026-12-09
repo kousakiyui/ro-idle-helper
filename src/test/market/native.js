@@ -69,7 +69,10 @@
   async function triggerNativeTownSearch(rawName, visibleOnly = false) {
     const baseName = clean(rawName).replace(/（.*?）|\(.*?\)/g, '').replace(/^\+\s*\d+\s*/, '').replace(/\s*\[\d+\]\s*$/, '').trim();
     if (!baseName) return;
+    const epoch = typeof refineIdentityEpoch === 'number' ? refineIdentityEpoch : 0;
+    const stale = () => document.hidden || (typeof refineIdentityEpoch === 'number' && refineIdentityEpoch !== epoch);
     if (mktView) { mktView = false; syncMktMount(); await sleep(50); }
+    if (stale()) return;
 
     const target = findTownSearchUI(visibleOnly);
     if (target && !target.input.disabled) {
@@ -79,6 +82,7 @@
       target.input.dispatchEvent(new Event('change', { bubbles: true }));
       for (let i = 0; i < 15; i++) {
         await sleep(40);
+        if (stale() || !target.button.isConnected || !target.input.isConnected) return;
         if (!target.button.disabled) {
           target.input.scrollIntoView({ block: 'nearest' });
           target.button.click();
@@ -86,12 +90,13 @@
         }
       }
     }
+    if (stale()) return;
     const rows = [...document.querySelectorAll('table.xp-table tr')];
     const matchRow = rows.find((tr) => clean(tr.textContent).includes(baseName) && tr.querySelector('input[type="number"], button'));
     if (matchRow) {
       matchRow.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      matchRow.style.outline = '2px solid #facc15';
-      setTimeout(() => { matchRow.style.outline = ''; }, 3000);
+      matchRow.classList.add('roi-flash-highlight');
+      setTimeout(() => { matchRow.classList.remove('roi-flash-highlight'); }, 3000);
     }
   }
 
@@ -99,52 +104,62 @@
   const headRx = /^(?:單價|價格|售價|賣價|收購價|總價|總額|金額|實收|稅|稅金)(?:\s*[（(]\s*(?:Zeny|Z|澤尼)\s*[）)])?$|^(?:Zeny|澤尼)$/i;
 
   function alignAndColorizeNativeMarkets() {
-    for (const table of document.querySelectorAll('table.xp-table')) {
+    const nativeMarketTableSig = (alignAndColorizeNativeMarkets._tableSig ??= new WeakMap());
+    const nativeTownMoneySig = (alignAndColorizeNativeMarkets._townSig ??= new WeakMap());
+    const tables = [...document.querySelectorAll('table.xp-table')];
+    const hasTownSearch = tables.length ? Boolean(findTownSearchUI()) : false;
+    const colorFlag = state.moneyColor ? '1' : '0';
+    const searchFlag = state.priceSearch !== false ? '1' : '0';
+    const townFlag = hasTownSearch ? '1' : '0';
+
+    for (const table of tables) {
+      const preSig = `${colorFlag}|${searchFlag}|${townFlag}|${table.rows.length}|${table.textContent}`;
+      if (nativeMarketTableSig.get(table) === preSig) continue;
+
       let scope = table.parentElement, hasPurchase = false;
       for (let d = 0; scope && d < 3 && scope !== document.body; d++, scope = scope.parentElement) {
         if ([...scope.querySelectorAll('button')].some((b) => /^購買(?:$|\s*[（(])/.test(clean(b.textContent)))) { hasPurchase = true; break; }
       }
-      if (!hasPurchase) continue;
-      const rs = [...table.rows].filter((r) => r.closest('table') === table && [...r.cells].some((c) => c.tagName === 'TD'));
-      if (!rs.length) continue;
-      let shape = null;
-      const layout = [];
-      for (const r of rs) {
-        const cells = [...r.cells];
-        if (cells.length < 3 || cells.length > 4 || cells.some((c) => c.colSpan !== 1 || c.rowSpan !== 1)) { shape = null; break; }
-        const item = cells.findIndex((c) => c.querySelector('img[src*="/client/item/"],button[aria-label$="的物品資訊"]'));
-        const input = cells.findIndex((c) => c.querySelector('input[type="number"]'));
-        const prices = cells.flatMap((c, i) => {
-          const m = clean(roiPriceText(c)).match(amtRx);
-          return m?.[2] && !c.querySelector('input,button:not([data-roi-price-search]),a') ? [i] : [];
-        });
-        if (item < 0 || input < 0 || prices.length !== 1 || new Set([item, input, prices[0]]).size !== 3) { shape = null; break; }
-        const roles = cells.map((c, i) => i === item ? 'item' : i === input ? (cells.length === 3 ? 'input-stock' : 'input') : i === prices[0] ? 'price' : 'stock');
-        const sig = roles.join(',');
-        if (shape && sig !== shape) { shape = null; break; }
-        shape = sig;
-        cells.forEach((cell, i) => layout.push([cell, roles[i]]));
+      if (hasPurchase) {
+        const rs = [...table.rows].filter((r) => r.closest('table') === table && [...r.cells].some((c) => c.tagName === 'TD'));
+        if (rs.length) {
+          let shape = null;
+          const layout = [];
+          for (const r of rs) {
+            const cells = [...r.cells];
+            if (cells.length < 3 || cells.length > 4 || cells.some((c) => c.colSpan !== 1 || c.rowSpan !== 1)) { shape = null; break; }
+            const item = cells.findIndex((c) => c.querySelector('img[src*="/client/item/"],button[aria-label$="的物品資訊"]'));
+            const input = cells.findIndex((c) => c.querySelector('input[type="number"]'));
+            const prices = cells.flatMap((c, i) => {
+              const m = clean(roiPriceText(c)).match(amtRx);
+              return m?.[2] && !c.querySelector('input,button:not([data-roi-price-search]),a') ? [i] : [];
+            });
+            if (item < 0 || input < 0 || prices.length !== 1 || new Set([item, input, prices[0]]).size !== 3) { shape = null; break; }
+            const roles = cells.map((c, i) => i === item ? 'item' : i === input ? (cells.length === 3 ? 'input-stock' : 'input') : i === prices[0] ? 'price' : 'stock');
+            const sig = roles.join(',');
+            if (shape && sig !== shape) { shape = null; break; }
+            shape = sig;
+            cells.forEach((cell, i) => layout.push([cell, roles[i]]));
+          }
+          if (shape) {
+            const headings = [...table.rows].filter((r) => r.closest('table') === table && [...r.cells].every((c) => c.tagName === 'TH'));
+            const roles = shape.split(',');
+            if (!headings.some((r) => r.cells.length !== roles.length)) {
+              headings.forEach((r) => [...r.cells].forEach((cell, i) => layout.push([cell, roles[i]])));
+            }
+            if (!table.classList.contains('roi-market-table')) table.classList.add('roi-market-table');
+            for (const [cell, role] of layout) {
+              if (cell.dataset.roiMarketCol !== role) cell.dataset.roiMarketCol = role;
+            }
+          }
+        }
       }
-      if (!shape) continue;
-      const headings = [...table.rows].filter((r) => r.closest('table') === table && [...r.cells].every((c) => c.tagName === 'TH'));
-      const roles = shape.split(',');
-      if (!headings.some((r) => r.cells.length !== roles.length)) {
-        headings.forEach((r) => [...r.cells].forEach((cell, i) => layout.push([cell, roles[i]])));
-      }
-      if (!table.classList.contains('roi-market-table')) table.classList.add('roi-market-table');
-      for (const [cell, role] of layout) {
-        if (cell.dataset.roiMarketCol !== role) cell.dataset.roiMarketCol = role;
-      }
-    }
 
-    const tables = [...document.querySelectorAll('table.xp-table')];
-    const hasTownSearch = tables.length ? Boolean(findTownSearchUI()) : false;
-    for (const tbl of tables) {
-      const hdr = [...tbl.rows].find((r) => r.cells.length && [...r.cells].every((c) => c.tagName === 'TH'));
+      const hdr = [...table.rows].find((r) => r.cells.length && [...r.cells].every((c) => c.tagName === 'TH'));
       const pCols = new Set(hdr ? [...hdr.cells].flatMap((c, i) => (headRx.test(clean(c.textContent)) ? [i] : [])) : []);
 
-      for (const td of tbl.querySelectorAll('td')) {
-        if (td.closest('table') !== tbl) continue;
+      for (const td of table.querySelectorAll('td')) {
+        if (td.closest('table') !== table) continue;
         const plain = [...td.querySelectorAll('*')].every((el) => el.closest('[data-roi-price-search]') || el.tagName === 'SPAN');
         const val = plain ? clean(roiPriceText(td)).match(amtRx) : null;
         if (state.moneyColor && val && (val[2] || pCols.has(td.cellIndex))) {
@@ -170,15 +185,24 @@
           }
         }
       }
+
+      nativeMarketTableSig.set(table, `${colorFlag}|${searchFlag}|${townFlag}|${table.rows.length}|${table.textContent}`);
     }
+
     if (state.moneyColor) {
       for (const leg of document.querySelectorAll('fieldset > legend')) {
         if (clean(roiPriceText(leg)) !== '搜尋所有城鎮的攤位') continue;
-        for (const el of leg.parentElement.querySelectorAll('table.xp-table td :is(div,span,p,b,strong,small)')) {
+        const field = leg.parentElement;
+        const tbl = field?.querySelector('table.xp-table');
+        if (!tbl) continue;
+        const sig = `${tbl.rows.length}|${tbl.textContent}`;
+        if (nativeTownMoneySig.get(tbl) === sig) continue;
+        for (const el of tbl.querySelectorAll('td :is(div,span,p,b,strong,small)')) {
           if (el.children.length || el.closest('button,a,input,select,[data-roi-price-search]')) continue;
           const v = clean(el.textContent).match(amtRx);
           if (v?.[2]) applyMoneyColor(el, v[1]);
         }
+        nativeTownMoneySig.set(tbl, sig);
       }
     }
   }

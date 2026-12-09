@@ -230,9 +230,12 @@
     if (field.querySelector('[data-ro-guard-notice]') || GM_getValue(key, false) === true) return;
     const notice = document.createElement('aside');
     notice.dataset.roGuardNotice = '';
-    notice.style.cssText = 'padding:6px 10px;margin:4px 0;border-left:3px solid var(--roi-info)';
+    notice.className = 'roi-status';
+    notice.dataset.tone = 'info';
+    notice.style.cssText = 'margin:4px 0;';
     notice.append('倉庫保護已更新。出售快選會略過遊戲標記為受保護的物品，也會保留助手自訂的鎖定。卡片、精煉裝備等保護規則可在遊戲的「保護設定」調整。 ');
     const label = document.createElement('label');
+    label.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap;';
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.onchange = () => {
@@ -263,7 +266,8 @@
       if (!bar) {
         bar = document.createElement('div');
         bar.dataset.roWhBar = '';
-        bar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0 6px;padding:6px 10px;background:var(--roi-panel);border:1px solid var(--roi-edge-soft);border-left:3px solid var(--roi-warning);border-radius:var(--roi-radius-sm);font-size:11.5px;box-shadow:0 2px 8px var(--roi-shadow);';
+        bar.className = 'roi-toolbar roi-toolbar-warn';
+        bar.style.cssText = 'margin:4px 0 6px;';
         const mkBtn = (txt, fn, variant = '') => {
           const b = document.createElement('button');
           b.type = 'button'; b.className = variant ? `roi-btn ${variant}` : 'roi-btn'; b.textContent = txt;
@@ -272,23 +276,42 @@
         };
         const stSpan = document.createElement('span');
         stSpan.dataset.roWhStatus = ''; stSpan.style.color = 'var(--roi-warning)';
-        bar.append(
-          mkBtn('💰 勾選本頁未鎖定項目 (上限100)', async () => {
+        const getEpoch = () => (typeof refineIdentityEpoch === 'number' ? refineIdentityEpoch : 0);
+        let selectBusy = false;
+        const selectBtn = mkBtn('💰 勾選本頁未鎖定項目 (上限100)', async () => {
+          if (selectBusy || selectBtn.disabled) return;
+          const epoch = getEpoch();
+          selectBusy = true;
+          selectBtn.disabled = true;
+          try {
             const usesNativeGuard = hasWarehouseGuard(f);
             const lis = [...f.querySelectorAll('li')].filter(visible);
             const verb = clean(lis[0]?.querySelector('input[type="checkbox"]')?.getAttribute('aria-label')).split(' ')[0];
             let cnt = warehouseTotal(f, verb === '賣掉' ? '直接賣掉' : verb);
             if (cnt == null) return;
             for (const li of lis) {
+              if (getEpoch() !== epoch || document.hidden || !f.isConnected) return;
               const cb = li.querySelector('input[type="checkbox"]');
               if (!cb || cb.disabled) continue;
               const id = warehouseItemId(li);
               const name = clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent);
               if (!id || !name || !li.isConnected) continue;
               if (getLockReason(id, name, clean(li.textContent), li, usesNativeGuard)) { if (cb.checked) { cb.click(); cnt--; } continue; }
-              if (!cb.checked && cnt < 100) { cb.click(); if (++cnt % 15 === 0) await sleep(10); }
+              if (!cb.checked && cnt < 100) {
+                cb.click();
+                if (++cnt % 15 === 0) {
+                  await sleep(10);
+                  if (getEpoch() !== epoch || document.hidden || !f.isConnected) return;
+                }
+              }
             }
-          }, 'roi-btn-warn'),
+          } finally {
+            selectBusy = false;
+            if (selectBtn.isConnected) selectBtn.disabled = false;
+          }
+        }, 'roi-btn-warn');
+        bar.append(
+          selectBtn,
           mkBtn('🔒 本頁全鎖', () => bulkWhLock(f, true)),
           mkBtn('🔓 本頁全解', () => bulkWhLock(f, false)),
           stSpan
@@ -324,16 +347,23 @@
             event.preventDefault();
             event.stopPropagation();
             if (whSearchBusy) return;
+            const epoch = typeof refineIdentityEpoch === 'number' ? refineIdentityEpoch : 0;
+            const stale = () => document.hidden || (typeof refineIdentityEpoch === 'number' && refineIdentityEpoch !== epoch);
             whSearchBusy = true;
             try {
               const baseName = clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent);
+              if (!baseName) return;
               if (!findTownSearchUI(true)) {
                 const tab = [...document.querySelectorAll('nav[aria-label="主選單"] button')].find(b => clean(b.textContent) === '攤位');
-                if (!tab) return;
+                if (!tab || tab.disabled) return;
                 tab.click();
-                for (let i = 0; i < 30 && !findTownSearchUI(true); i++) await sleep(50);
+                if (typeof waitForUi === 'function') {
+                  await waitForUi(() => findTownSearchUI(true), { timeout: 1500, shouldAbort: stale });
+                } else {
+                  for (let i = 0; i < 30 && !findTownSearchUI(true) && !stale(); i++) await sleep(50);
+                }
               }
-              if (findTownSearchUI(true)) {
+              if (!stale() && findTownSearchUI(true)) {
                 syncMktMount();
                 await triggerNativeTownSearch(baseName, true);
               }
@@ -722,7 +752,7 @@
 
     const dlg = document.createElement('dialog');
     dlg.dataset.roiWhBoxDialog = '';
-    dlg.style.cssText = 'width:min(540px,calc(100vw - 24px));max-height:84vh;padding:16px 18px;background:var(--roi-surface);color:var(--roi-text);border:1.5px solid #f59e0b;border-radius:12px;box-shadow:0 16px 48px var(--roi-shadow);font-size:13px;backdrop-filter:blur(10px);';
+    dlg.className = 'roi-dialog';
     const boxName = fallbackName || WAREHOUSE_OPEN_BOXES.get(itemId) || `箱子 #${itemId}`;
     const dialogEpoch = refineIdentityEpoch;
     const dialogActor = resolveWarehouseActor(field);
@@ -730,22 +760,29 @@
 
     dlg.dataset.roiDialog = '';
     dlg.innerHTML = `
-      <div data-box-title style="font-weight:700;font-size:15px;color:var(--roi-title-text);border-bottom:1px solid var(--roi-edge);padding-bottom:8px;margin-bottom:10px;"></div>
-      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;">
-        <span>倉庫現有 <b data-box-stock style="font-variant-numeric:tabular-nums;">${stock.toLocaleString('zh-TW')}</b> 個｜開啟數量：</span>
-        <input type="number" data-box-qty class="xp-input" min="101" max="${stock}" value="101" style="width:72px;">
-        <button type="button" class="roi-btn" style="padding:3px 8px;font-size:11.5px;" data-box-preset="all">全部</button>
+      <div class="roi-dialog-head"><strong data-box-title></strong></div>
+      <div class="roi-dialog-body">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;">
+          <span>倉庫現有 <b data-box-stock style="font-variant-numeric:tabular-nums;">${stock.toLocaleString('zh-TW')}</b> 個｜開啟數量：</span>
+          <input type="number" data-box-qty class="roi-input" min="101" max="${stock}" value="101" style="width:78px;font-variant-numeric:tabular-nums;">
+          <button type="button" class="roi-btn roi-btn-sm" data-box-preset="200"${stock < 200 ? ' disabled' : ''}>200</button>
+          <button type="button" class="roi-btn roi-btn-sm" data-box-preset="500"${stock < 500 ? ' disabled' : ''}>500</button>
+          <button type="button" class="roi-btn roi-btn-sm" data-box-preset="all">全部</button>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;margin-bottom:10px;cursor:pointer;">
+          <input type="checkbox" data-box-autodeposit checked style="accent-color:var(--roi-info);"> 開完自動將獲得物品存回倉庫（不影響背包原有物品）
+        </label>
+        <div data-box-status role="status" class="roi-status" data-tone="info" style="margin-bottom:8px;">
+          準備就緒：按下「開始開箱」會自動背景領箱、開箱並將開出的物品存回倉庫。
+        </div>
+        <div data-box-progress style="height:5px;border-radius:999px;background:var(--roi-inset);border:1px solid var(--roi-edge-soft);overflow:hidden;margin-bottom:10px;">
+          <div data-box-progress-fill style="height:100%;width:0%;background:var(--roi-info);transition:width .18s ease;"></div>
+        </div>
+        <div data-box-loot style="max-height:36vh;overflow:auto;border:1px solid var(--roi-edge-soft);border-radius:var(--roi-radius-sm);padding:6px 10px;background:var(--roi-inset);font-size:12px;scrollbar-width:thin;">
+          <span style="color:var(--roi-muted);">尚無開箱紀錄</span>
+        </div>
       </div>
-      <label style="display:flex;align-items:center;gap:6px;margin-bottom:10px;cursor:pointer;">
-        <input type="checkbox" data-box-autodeposit checked style="accent-color:var(--roi-info);"> 開完自動將獲得物品存回倉庫（不影響背包原有物品）
-      </label>
-      <div data-box-status role="status" style="padding:6px 9px;margin-bottom:10px;background:var(--roi-info-soft);border:1px solid color-mix(in srgb,var(--roi-info) 28%,var(--roi-edge-soft));border-radius:var(--roi-radius-sm);font-size:12px;color:var(--roi-info);">
-        準備就緒：按下「開始開箱」會自動背景領箱、開箱並將開出的物品存回倉庫。
-      </div>
-      <div data-box-loot style="max-height:38vh;overflow:auto;margin-bottom:12px;border:1px solid var(--roi-edge-soft);border-radius:var(--roi-radius-sm);padding:6px 10px;background:var(--roi-inset);font-size:12px;scrollbar-width:thin;">
-        <span style="color:var(--roi-muted);">尚無開箱紀錄</span>
-      </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <div class="roi-dialog-foot">
         <button type="button" class="roi-btn" data-box-close>關閉</button>
         <button type="button" class="roi-btn roi-btn-danger" data-box-stop style="display:none;">⏹ 停止</button>
         <button type="button" class="roi-btn roi-btn-primary" data-box-start>🚀 開始開箱</button>
@@ -760,6 +797,7 @@
     autoDepBox.checked = state.boxDeposit !== false;
     autoDepBox.onchange = () => { state.boxDeposit = autoDepBox.checked; savePrefs(); syncHudSettings(); };
     const statusEl = dlg.querySelector('[data-box-status]');
+    const progressFill = dlg.querySelector('[data-box-progress-fill]');
     const lootEl = dlg.querySelector('[data-box-loot]');
     const closeBtn = dlg.querySelector('[data-box-close]');
     const stopBtn = dlg.querySelector('[data-box-stop]');
@@ -779,13 +817,20 @@
       });
       lootEl.replaceChildren();
       for (const item of rows) {
-        const row = element('div', null, 'display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px dashed var(--roi-edge);');
+        const row = element('div', null, 'display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px dashed var(--roi-divider);');
         const isCard = /卡片$/.test(item.name);
         const label = `${item.refine ? '+' + item.refine + ' ' : ''}${item.name}${item.unidentified ? ' (未鑑定)' : ''}`;
         const nameSpan = element('span', isCard ? `✨ ${label}` : label, isCard ? 'color:var(--roi-warning);font-weight:bold;' : '');
-        const qtySpan = element('b', `×${item.qty.toLocaleString('zh-TW')}`, 'color:var(--roi-success);');
+        const qtySpan = element('b', `×${item.qty.toLocaleString('zh-TW')}`, 'color:var(--roi-success);font-variant-numeric:tabular-nums;');
         row.append(nameSpan, qtySpan);
         lootEl.append(row);
+      }
+    };
+
+    const syncPresets = (running) => {
+      for (const btn of dlg.querySelectorAll('[data-box-preset]')) {
+        const val = btn.dataset.boxPreset === 'all' ? 101 : Number(btn.dataset.boxPreset);
+        btn.disabled = running || currentStock < val;
       }
     };
 
@@ -801,15 +846,16 @@
       whBoxOpenBusy = running;
       qtyInput.disabled = running;
       autoDepBox.disabled = running;
-      for (const btn of dlg.querySelectorAll('[data-box-preset]')) btn.disabled = running;
+      syncPresets(running);
       startBtn.disabled = currentStock <= 100;
-      startBtn.style.display = running ? 'none' : 'inline-block';
-      stopBtn.style.display = running ? 'inline-block' : 'none';
+      startBtn.style.display = running ? 'none' : 'inline-flex';
+      stopBtn.style.display = running ? 'inline-flex' : 'none';
       closeBtn.disabled = running;
     };
 
     stopBtn.onclick = () => {
       stopRequested = true;
+      statusEl.dataset.tone = 'warn';
       statusEl.textContent = '⏹ 正在停止開箱並收尾…';
     };
     closeBtn.onclick = () => {
@@ -825,19 +871,22 @@
       if (whBoxOpenBusy || supplySession) return;
       const targetCount = Number(qtyInput.value);
       if (!Number.isSafeInteger(targetCount) || targetCount <= 100 || targetCount > currentStock) {
+        statusEl.dataset.tone = 'warn';
         statusEl.textContent = '請輸入 101 至目前庫存的數量。單批最多 100 個可使用遊戲的「開箱」。';
         return;
       }
       const characterId = resolveWarehouseActor(field);
       if (!characterId || characterId !== dialogActor || refineIdentityEpoch !== dialogEpoch || !field.isConnected) {
+        statusEl.dataset.tone = 'warn';
         statusEl.textContent = '⚠️ 無法確認目前角色 ID，請稍候再試';
         return;
       }
 
       stopRequested = false;
       setRunning(true);
-      statusEl.style.color = 'var(--roi-info)';
+      statusEl.dataset.tone = 'info';
       statusEl.textContent = '⏳ 正在載入道具資料並準備領箱…';
+      if (progressFill) progressFill.style.width = '0%';
 
       let pack = refinePack || null;
       if (!pack && typeof loadLootPack === 'function') {
@@ -847,6 +896,7 @@
         } catch {}
       }
 
+      let lootRendered = false;
       try {
         if (refineIdentityEpoch !== dialogEpoch || resolveWarehouseActor(field) !== characterId) throw Error('角色已變更，請重新開啟連續開箱');
         const result = await runWarehouseBoxOpener({
@@ -862,7 +912,14 @@
               : p.phase === 'deposit' ? '將開出的物品存回倉庫中…'
               : `開箱中（${p.opened} / ${p.targetCount}）`;
             statusEl.textContent = `📦 ${label}${p.deposited ? `｜已自動存倉 ${p.deposited} 件` : ''}`;
-            renderLoot(p.lootTotals);
+            if (progressFill) {
+              const pct = p.targetCount > 0 ? Math.min(100, Math.round((p.opened / p.targetCount) * 100)) : 0;
+              progressFill.style.width = `${pct}%`;
+            }
+            if (p.phase === 'opened' || !lootRendered) {
+              lootRendered = true;
+              renderLoot(p.lootTotals);
+            }
           },
         });
         currentStock = Math.max(0, currentStock - result.opened);
@@ -870,14 +927,15 @@
         qtyInput.max = String(Math.max(1, currentStock));
         if (Number(qtyInput.value) > currentStock && currentStock > 0) qtyInput.value = String(currentStock);
         renderLoot(result.lootTotals);
-        statusEl.style.color = result.stopped || result.stopNote ? 'var(--roi-warning)' : 'var(--roi-success)';
+        if (progressFill) progressFill.style.width = `${targetCount > 0 ? Math.min(100, Math.round((result.opened / targetCount) * 100)) : 100}%`;
+        statusEl.dataset.tone = result.stopped || result.stopNote ? 'warn' : 'ok';
         const suffix = result.stopNote ? `（${result.stopNote}）` : result.stopped ? '（已手動停止）' : '';
         statusEl.textContent = `🎉 完成！共開啟 ${result.opened} 個【${boxName}】${result.deposited ? `，已自動存倉 ${result.deposited} 件` : ''}${suffix}`;
         if (!result.stopped && result.opened > 0) {
           alertUser('📦 倉庫開箱完成', `共開啟 ${result.opened} 個 ${boxName}${result.deposited ? `，已自動存倉 ${result.deposited} 件` : ''}`, false);
         }
       } catch (error) {
-        statusEl.style.color = '#ef4444';
+        statusEl.dataset.tone = 'danger';
         statusEl.textContent = `🛑 已停止：${error.message}`;
       } finally {
         setRunning(false);

@@ -198,8 +198,11 @@
   }
 
   function createMonsterSyncPanel(anchor, openKore) {
+    const syncBar = element('div', null, 'margin-bottom:6px;');
+    syncBar.className = 'roi-toolbar';
+    syncBar.dataset.roiMonSyncBar = '';
     const select = element('select');
-    select.className = 'xp-input';
+    select.className = 'xp-input roi-select';
     select.dataset.roiMonMode = '';
     select.disabled = true;
     for (const [value, text] of Object.entries(monsterSyncModes)) {
@@ -207,14 +210,16 @@
       option.value = value;
       select.append(option);
     }
-    const label = element('label', '同步本圖怪物 ');
+    const label = element('label', '同步本圖怪物 ', 'display:inline-flex;align-items:center;gap:6px;');
     label.append(select);
     const addNow = element('button', '立即補齊本圖怪物');
     addNow.type = 'button';
-    addNow.className = 'xp-btn small';
+    addNow.className = 'roi-btn roi-btn-sm';
     const status = element('span');
+    status.className = 'roi-status';
     status.dataset.roiMonStatus = '';
     status.setAttribute('role', 'status');
+    syncBar.append(label, addNow, status);
     const validateMode = (value) => {
       if (typeof value === 'boolean') return value ? 'add' : 'off';
       if (typeof value !== 'string' || !Object.hasOwn(monsterSyncModes, value)) throw Error('怪物同步模式格式不符');
@@ -222,7 +227,7 @@
     };
     const settingKey = (id) => 'roi-monster-auto-map-v1:' + id;
     const target = () => {
-      const visibleEditor = addNow.isConnected && addNow.parentElement.querySelector(monsterSelectSelector);
+      const visibleEditor = syncBar.isConnected && syncBar.parentElement?.querySelector(monsterSelectSelector);
       return visibleEditor || openKore || anchor.querySelector(monsterSelectSelector);
     };
     const readActor = (node) => {
@@ -254,7 +259,7 @@
       return patch ? 'updated' : undefined;
     };
     const tick = (host) => {
-      if (host && label.parentElement !== host) host.prepend(label, addNow, status);
+      if (host && syncBar.parentElement !== host) host.prepend(syncBar);
       try {
         const node = target();
         const id = readActor(node);
@@ -307,13 +312,16 @@
     const lootAnchor = openKore ?? itemGroup;
     if (lootAnchor && !lootSyncPanels.has(lootAnchor)) {
       const box = document.createElement('div');
+      box.className = 'roi-toolbar roi-loot-panel';
       box.dataset.roiSettingsTools = '';
-      box.style.cssText = 'flex-basis:100%;display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;padding:6px 10px;background:var(--roi-panel);border-left:3px solid #38bdf8;border-radius:6px;font-size:11.5px;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
-      const status = document.createElement('span'); status.style.color = 'var(--roi-success)';
-      box.style.display = 'grid';
-      box.style.gridTemplateColumns = 'minmax(56px,auto) minmax(0,1fr) auto';
-      box.style.width = '100%';
-      box.style.boxSizing = 'border-box';
+      const status = document.createElement('span');
+      status.className = 'roi-status';
+      status.setAttribute('role', 'status');
+      const setStatus = (text, tone = '') => {
+        status.textContent = text;
+        if (tone) status.dataset.state = tone;
+        else delete status.dataset.state;
+      };
       const isDraft = (x) => typeof x?.update === 'function' && x.draft && x.snap?.character;
       const getProps = () => {
         // OpenKore 切離道具頁時會卸載面板，設定容器仍持有這一版草稿的道具區 props。
@@ -375,7 +383,7 @@
           if (!preferences.enabled || !mapId || pendingKey === lastAutoKey) return;
           token = ++request;
           lastAutoKey = pendingKey;
-          status.textContent = '讀取本圖掉落…';
+          setStatus('讀取本圖掉落…');
           const pack = await loadLootPack();
           if (token !== request || !lootAnchor.isConnected) return;
           const current = getProps();
@@ -389,22 +397,23 @@
           for (const [cat, count] of Object.entries(result.counts)) counters.get(cat).textContent = count + ' 種';
           const summary = `新增 ${result.added} 種，保留既有設定 ${result.preserved} 種`;
           const storageNote = result.patch.autoStorage?.enabled === false ? '（回城存倉目前關閉）' : '';
-          status.textContent = result.added ? summary + '，請按「套用設定」' + storageNote : summary;
+          setStatus(result.added ? summary + '，請按「套用設定」' + storageNote : summary, 'ok');
         } catch (error) {
           if (token !== null && (token !== request || !lootAnchor.isConnected)) return;
           if (error instanceof FiberTraversalTimeout && pendingKey === lastAutoKey) lastAutoKey = null;
-          status.textContent = '⚠️ ' + error.message;
+          setStatus('⚠️ ' + error.message, 'error');
         }
       };
       for (const [cat, label] of Object.entries(lootCategoryLabels)) {
         const select = element('select');
-        select.className = 'xp-input';
+        select.className = 'xp-input roi-select';
         select.style.cssText = 'width:100%;min-width:0;max-width:100%';
         select.setAttribute('aria-label', label + '自動設定');
         for (const [value, text] of Object.entries(lootCategoryModes)) {
           const option = element('option', text); option.value = value; select.append(option);
         }
-        const counter = element('span', '—', 'white-space:nowrap;color:var(--text-dim)');
+        const counter = element('span', '—');
+        counter.className = 'roi-pill';
         counters.set(cat, counter); selects.set(cat, select);
         const categoryLabel = element('label', label);
         select.id = 'roi-loot-category-' + cat;
@@ -418,7 +427,7 @@
             if (preferences.enabled) void sync(p);
           } catch (error) {
             select.value = preferences.modes[cat];
-            status.textContent = '⚠️ ' + error.message;
+            setStatus('⚠️ ' + error.message, 'error');
           }
         };
       }
@@ -428,13 +437,13 @@
           if (characterKey(p) !== boundCharacter) { bindCharacter(p); return; }
           saveSettings({ ...preferences, enabled: auto.checked });
           if (preferences.enabled) void sync(p);
-          else status.textContent = '已關閉自動設定';
+          else setStatus('已關閉自動設定');
         } catch (error) {
           auto.checked = preferences?.enabled === true;
-          status.textContent = '⚠️ ' + error.message;
+          setStatus('⚠️ ' + error.message, 'error');
         }
       };
-      const note = element('span', '只設定本圖掉落中尚未設定的道具。', 'grid-column:1 / -1;color:var(--text-dim)');
+      const note = element('span', '只設定本圖掉落中尚未設定的道具。', 'grid-column:1 / -1;color:var(--roi-muted)');
       status.style.gridColumn = '1 / -1';
       box.append(note, status);
       const tick = (group) => {
@@ -457,21 +466,28 @@
     const monHost = monSel?.parentElement;
     const monAnchor = openKore ?? monHost;
     if (monHost && !monHost.querySelector('[data-roi-mon-modes]')) {
-      const toolbar = element('div', '', 'display:grid;gap:4px;margin-top:4px');
+      const toolbar = element('div', '', 'display:grid;gap:6px;margin-top:6px;width:100%;');
+      toolbar.className = 'roi-toolbar';
       toolbar.dataset.roiMonModes = '';
       toolbar.dataset.roiSettingsTools = '';
       const status = element('span');
+      status.className = 'roi-status';
       status.setAttribute('role', 'status');
+      const setModeStatus = (text, tone = '') => {
+        status.textContent = text;
+        if (tone) status.dataset.state = tone;
+        else delete status.dataset.state;
+      };
       const applyMode = (field, value, label) => {
         try {
           const editor = getCommittedProps(monHost.querySelector(monsterSelectSelector), isMonsterDraft);
-          if (!editor) { status.textContent = '無法讀取怪物設定草稿'; return; }
+          if (!editor) { setModeStatus('無法讀取怪物設定草稿', 'warn'); return; }
           const { targets, escape } = editor.draft;
           const rules = readMonsterRules(editor.draft);
-          if (!rules.length) { status.textContent = '請先加入怪物'; return; }
-          if (rules.length > 200) { status.textContent = '超過 200 隻上限，草稿未變更'; return; }
+          if (!rules.length) { setModeStatus('請先加入怪物', 'warn'); return; }
+          if (rules.length > 200) { setModeStatus('超過 200 隻上限，草稿未變更', 'warn'); return; }
           if (rules.every(rule => (rule[field] ?? '') === value)) {
-            status.textContent = '全部已是「' + label + '」';
+            setModeStatus('全部已是「' + label + '」');
             return;
           }
           for (const rule of rules) {
@@ -479,20 +495,20 @@
             else delete rule[field];
           }
           editor.update({ monsterRules: rules, targets: { ...targets, blacklist: [] }, escape: { ...escape, dangerMonsters: [] } });
-          status.textContent = '已將 ' + rules.length + ' 隻怪物設為「' + label + '」，請按「套用設定」';
+          setModeStatus('已將 ' + rules.length + ' 隻怪物設為「' + label + '」，請按「套用設定」', 'ok');
         } catch (error) {
-          status.textContent = error.message;
+          setModeStatus(error.message, 'error');
         }
       };
       const addGroup = (field, title, modes) => {
         const row = element('div', '', 'display:flex;gap:4px;flex-wrap:wrap;align-items:center');
         row.setAttribute('role', 'group');
         row.setAttribute('aria-label', title);
-        row.append(element('span', title));
+        row.append(element('span', title, 'min-width:56px;font-weight:600;color:var(--roi-muted);'));
         for (const [value, label] of modes) {
           const button = element('button', label);
           button.type = 'button';
-          button.className = 'xp-btn small';
+          button.className = 'roi-btn roi-btn-sm';
           button.onclick = () => applyMode(field, value, label);
           row.append(button);
         }

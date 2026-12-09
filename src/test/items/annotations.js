@@ -1,4 +1,7 @@
 
+  const annotatedRowSig = new WeakMap();
+  const annotatedBoxSig = new WeakMap();
+
   function annotateAllRefinedEquipment() {
     tryLearnFromReactTree(document.querySelector('main, #root, table.xp-table, fieldset'));
 
@@ -12,6 +15,13 @@
       const nameEl = row.querySelector('button[aria-label$="的物品資訊"], a') || row.querySelector('td:first-child, span');
       if (!nameEl) continue;
       const rawTxt = clean(roiPriceText(nameEl));
+      const inStall = isStallContext(row);
+      const bRow = row.tagName === 'TR' && bagRowMap ? bagRowMap.get(row) : null;
+      const stRef = bRow?.st;
+      const preSig = `${itemId}|${rawTxt}|${inStall ? 1 : 0}|${stRef ? `${stRef.refine || 0}:${(stRef.cards || []).filter(Boolean).join(',')}` : ''}`;
+      const cached = annotatedRowSig.get(row);
+      if (cached && cached.sig === preSig && cached.nameEl === nameEl && row.dataset.roHoverId === String(itemId)) continue;
+
       const refM = rawTxt.match(/^\+\s*(\d+)\s+(.+)/);
       const baseName = (refM ? refM[2] : rawTxt).replace(/\s*\[\d+\].*$/, '').trim();
       if (baseName && !/^\d+$/.test(baseName)) ITEM_NAME_CACHE.set(itemId, baseName);
@@ -20,16 +30,12 @@
       let cards = [];
       let cardsKnown = false;
       let extraStats = null;
-      if (row.tagName === 'TR' && bagRowMap) {
-        const bRow = bagRowMap.get(row);
-        if (bRow?.st) {
-          plus = bRow.st.refine || plus;
-          cards = (bRow.st.cards || []).filter(Boolean);
-          cardsKnown = true;
-          extraStats = bRow.st;
-        }
+      if (stRef) {
+        plus = stRef.refine || plus;
+        cards = (stRef.cards || []).filter(Boolean);
+        cardsKnown = true;
+        extraStats = stRef;
       }
-      const inStall = isStallContext(row);
       if (!cardsKnown && (inStall || row.tagName === 'LI' || row.tagName === 'TR')) {
         const { cat } = classifyItem(itemId);
         if (cat === 'weapon' || cat === 'armor') {
@@ -51,19 +57,25 @@
         });
       }
 
-      row.dataset.roHoverId = String(itemId);
-      row.dataset.roHoverRefine = String(plus);
-      row.dataset.roHoverName = rawTxt;
-      if (cardsKnown) row.dataset.roHoverCards = cards.join(',');
-      else delete row.dataset.roHoverCards;
+      const idStr = String(itemId);
+      const plusStr = String(plus);
+      if (row.dataset.roHoverId !== idStr) row.dataset.roHoverId = idStr;
+      if (row.dataset.roHoverRefine !== plusStr) row.dataset.roHoverRefine = plusStr;
+      if (row.dataset.roHoverName !== rawTxt) row.dataset.roHoverName = rawTxt;
+      if (cardsKnown) {
+        const cardsStr = cards.join(',');
+        if (row.dataset.roHoverCards !== cardsStr) row.dataset.roHoverCards = cardsStr;
+      } else if ('roHoverCards' in row.dataset) {
+        delete row.dataset.roHoverCards;
+      }
 
-      row.querySelector('[data-ro-ref-annotated]')?.remove();
+      if (!cached) row.querySelector('[data-ro-ref-annotated]')?.remove();
       applyRefineLevelColor(nameEl, inStall ? 0 : plus);
+      annotatedRowSig.set(row, { sig: preSig, nameEl });
     }
 
     for (const box of document.querySelectorAll('.xp-sunken')) {
       if (box.closest('#ro-helper-hud,#roi-helper-mvp-panel,[data-roi-market-browser]')) continue;
-      box.querySelector(':scope > [data-ro-detail-ref-badge]')?.remove();
       if (box.querySelector('table, ul, ol, input[type="number"], [data-roi-price-search]')) continue;
       const imgs = box.querySelectorAll('img[src*="/client/item/"]');
       const img = imgs[0];
@@ -77,7 +89,11 @@
         continue;
       }
       const rawBoxText = box.textContent || '';
+      const inStall = isStallContext(box);
       const boxSig = `${itemId}|${rawBoxText.length}|${rawBoxText.slice(0, 48)}`;
+      const fullBoxSig = `${boxSig}|${inStall ? 1 : 0}`;
+      if (box.dataset.roBoxSig === boxSig && annotatedBoxSig.get(box) === fullBoxSig) continue;
+      box.querySelector(':scope > [data-ro-detail-ref-badge]')?.remove();
       let lines;
       if (box.dataset.roBoxSig !== boxSig) {
         box.dataset.roBoxSig = boxSig;
@@ -103,7 +119,6 @@
 
       const titleM = (lines[0] || '').match(/^\+\s*(\d+)/);
       const plus = titleM ? Number(titleM[1]) : 0;
-      const inStall = isStallContext(box);
       const titleEl = !/[+＋]\s*[0-9０-９]/.test(rawBoxText) ? null : [...box.querySelectorAll('button, span, div, b, strong, p')].find(
         (el) => !el.children.length && !el.closest('button[data-ro-lock]') && /^\+\s*\d+/.test(clean(el.textContent))
       ) || [...box.querySelectorAll('button, span, div, b, strong, p')].find((el) =>
@@ -111,5 +126,6 @@
           node.nodeType === Node.TEXT_NODE && /^\+\s*\d+/.test(clean(node.textContent))));
       applyRefineLevelColor(box, 0);
       applyRefineLevelColor(titleEl, inStall ? 0 : plus);
+      annotatedBoxSig.set(box, fullBoxSig);
     }
   }
