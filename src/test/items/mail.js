@@ -30,12 +30,25 @@
     if(grid){
       const props=getCommittedProps(grid,p=>p.label==='倉庫' && Array.isArray(p.rows) && isPlainRecord(p.picked));
       if(!props || props.disabled)throw Error('目前無法操作倉庫');
-      const infos=[...grid.querySelectorAll('button[aria-label$="的物品資訊"]')].filter(visible);
-      entries=(batch?Object.entries(props.picked):[[warehouseFavoriteRow(li.querySelector('button[aria-label$="的物品資訊"]'))?.sid,1]]).map(([key,qty])=>{
-        const info=infos.find(el=>String(warehouseFavoriteRow(el)?.sid)===String(key));
-        if(!info)throw Error('其他分類仍有勾選，請先清除');
-        return {row:info.parentElement,qty};
-      });
+      if (!batch) {
+        const info = li.querySelector('button[aria-label$="的物品資訊"]');
+        if (!info || !visible(info) || warehouseFavoriteRow(info)?.sid == null) throw Error('目前無法操作倉庫');
+        entries = [{row: li, qty: 1}];
+      } else {
+        const visibleRows = new Map();
+        for (const info of grid.querySelectorAll('button[aria-label$="的物品資訊"]')) {
+          if (!visible(info)) continue;
+          const sid = warehouseFavoriteRow(info)?.sid;
+          if (sid == null) continue;
+          const key = String(sid);
+          visibleRows.set(key, visibleRows.has(key) ? null : info.parentElement);
+        }
+        entries = Object.entries(props.picked).map(([key, qty]) => {
+          const row = visibleRows.get(key);
+          if (!row) throw Error('勾選物品無法核對，請清除後重新選取');
+          return {row, qty};
+        });
+      }
     }else{
       const checked=[...field.querySelectorAll(':scope > ul > li input[type="checkbox"]:checked')];
       if(batch && (!checked.length || checked.some(box=>!visible(box.closest('li'))) ||
@@ -82,7 +95,12 @@
       const townFee=storage?.fees?.[view.snapshot?.mapId];
       if (!isPlainRecord(guard) || (guard.lock!=null && !Array.isArray(guard.lock)) || +view.characterId!==actor || !Number.isSafeInteger(view.commandRevision) || !Number.isSafeInteger(townFee) || townFee<0 ||
           !Number.isSafeInteger(mail.fee) || mail.fee<0 || !positiveId(mail.maxItems)) throw Error('無法確認城鎮、倉庫或寄送費用');
-      return {view,storage,mail,pack,townFee,guard};
+      const stacks = new Map();
+      for (const item of storage.items) {
+        if (stacks.has(item.sid)) throw Error('倉庫資料重複，請重新整理');
+        stacks.set(item.sid, item);
+      }
+      return {view,storage,stacks,mail,pack,townFee,guard};
     };
     const dlg=document.createElement('dialog');
     dlg.dataset.roiMail='';
@@ -100,7 +118,7 @@
       if(!dlg.open)return;
       const {view,mail,townFee}=initial;
       const validateStack=(row,data)=>{
-        const item=data.storage.items.find(x=>x.sid===row.sid), def=data.pack.items.get(row.id);
+        const item=data.stacks.get(row.sid), def=data.pack.items.get(row.id);
         if(data.guard.lock?.includes(row.id) || !item || item.itemId!==row.id || !def || def.noTrade || item.locked || item.bound ||
             !positiveId(item.qty) || (row.spec && row.spec!==mailSpec(item))) throw Error(row.name+' 無法寄送或庫存已變動');
         return item;
