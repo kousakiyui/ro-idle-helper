@@ -25,6 +25,7 @@ const sourceFiles = [
   'party-move.js',
   'router.js',
   'mvp.js',
+  'items/craft.js',
   'items/mail.js',
   'items/menu.js',
   '99-boot.js',

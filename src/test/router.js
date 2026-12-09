@@ -91,7 +91,11 @@
     readFiberForUi(refreshRareHelper);
     const refreshAnnotations = !document.hidden || hasActiveOperation();
     if (refreshAnnotations && document.querySelector('table.xp-table')) alignAndColorizeNativeMarkets();
-    const legends = [...document.querySelectorAll('fieldset > legend')].map((l) => clean(l.textContent));
+    const legends = [...document.querySelectorAll('fieldset > legend')].map(legend => {
+      const title = clean(legend.textContent);
+      if (title === '製作' || title === '製作箭矢') mountCraftPlanner(legend.parentElement, title === '製作箭矢');
+      return title;
+    });
     if (
       document.querySelector([lootItemGroupSelector, lootOpenKoreSelector, monsterSelectSelector].join(',')) ||
       rareKnownRoots.size > 0 ||

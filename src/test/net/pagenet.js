@@ -76,6 +76,11 @@
             pageNet.events.dispatchEvent(new Event('ui-abort'));
           }
           state.activeCharId = cid;
+          const batch = d.snapshot.craftBatch;
+          state.craftProgressAt = Date.now();
+          state.craftProgress = batch && Number.isSafeInteger(batch.remaining)
+            ? (batch.arrow ? '箭矢' : (ITEM_NAME_CACHE.get(batch.itemId) || '物品')) + '批次製作・剩 ' + batch.remaining + ' 次'
+              + (batch.needSp > ch.sp ? '・等待 SP 回復' : '') : '';
           state.activeCharName = ch.name || d.name;
           foregroundMvpSnapshot = Array.isArray(d.snapshot.mvpLastKill) ? d.snapshot : null;
         }

@@ -371,7 +371,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.3.1 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.3.2 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -386,6 +386,7 @@
             <span>角色：<b id="u-name" style="color:var(--roi-info);">讀取中</b></span>
             <span id="u-time" style="color:var(--roi-success);font-weight:700;font-variant-numeric:tabular-nums;">⏱️ 00:00</span>
           </div>
+          <div id="roi-craft-progress" hidden></div>
           <div id="roi-hud-metrics" data-view="${hudLayout.view}" data-columns="${hudLayout.columns}">
             ${metricKeys.map((key) => `<div class="ro-box" data-roi-metric="${key}" ${initialMetrics.includes(key) ? '' : 'hidden'}>
               <small style="color:var(--roi-muted);font-size:11px;" ${key === 'hitRate' ? 'title="只計已記錄起訖的交戰，從發現怪物到擊倒。搜尋與待機不計。"' : ''}>${hudMetricLabels[key]}</small>
@@ -927,6 +928,12 @@
       refs.metrics = metrics;
     }
     const number = (value) => formatHudNumber(value, state.hudNumberFormat);
+    const progress = document.getElementById('roi-craft-progress');
+    if (progress) {
+      const message = Date.now() - state.craftProgressAt < 30000 && state.craftProgress ? '最近回報：' + state.craftProgress : '';
+      progress.hidden = !message;
+      if (progress.textContent !== message) progress.textContent = message;
+    }
     refs.name.textContent = state.activeCharName;
     refs.time.textContent = `${state.paused ? '⏸️ ' : '⏱️ '}${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
     refs.bexp.textContent = number(state.bexp / hrs);
