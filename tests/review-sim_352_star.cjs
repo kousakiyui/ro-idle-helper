@@ -10,13 +10,14 @@ const li = (id, name) => `<li><img src="/client/item/${id}.png"><input type="che
 const dom = new JSDOM(`<body><fieldset><legend>倉庫</legend><ul>${li(909, '杰勒比結晶')}${li(910, '小草')}${li(911, '綠色藥草')}</ul></fieldset></body>`);
 const { document } = dom.window; dom.window.confirm = () => true;
 const state = { whProtect: true, whProtectPins: true, whSaleReview: true, whAutoEquipCard: true, whMarks: {}, whAutoLocks: {}, whPins: { 909: '杰勒比結晶', 910: '小草' }, customProtectWords: [] };
-const env = { GM_getValue: () => false, document, state, confirm: () => true, clean: s => String(s || '').replace(/\s+/g, ' ').trim(), visible: el => !!el?.isConnected,
+let accepted = false;
+const env = { GM_getValue: () => false, document, state, confirm: () => accepted, clean: s => String(s || '').replace(/\s+/g, ' ').trim(), visible: el => !!el?.isConnected,
   instanceLockReasons: new Set(['自動保護：精煉裝備', '自動保護：有洞裝備', '自動保護：特殊/插卡']), priceOptions: { enabled: false }, ITEM_NAME_CACHE: new Map(),
   syncWarehouseCustomView() {}, setWarehouseSaleReview() {}, savePrefs() {}, syncHudSettings() {}, findTownSearchUI: () => null, syncMktMount() {},
   triggerNativeTownSearch() {}, sleep: async () => {}, warehouseTotal: () => 0,
   setWarehouseEntry(field, id, v) { const k = { marks: 'whMarks', autoLocks: 'whAutoLocks', pins: 'whPins' }[field]; if (v === null) delete state[k][id]; else state[k][id] = v; } };
-const api = new Function(...Object.keys(env), 'const warehouseRowSignatures = new WeakMap(); let whSearchBusy = false;' + constLine('isStarProtected') +
-  ['showWarehouseGuardNotice', 'hasWarehouseGuard', 'refreshWarehouse', 'getLockReason', 'warehouseItemId', 'bulkWhLock'].map(slice).join('\n') + 'return { refreshWarehouse, getLockReason, bulkWhLock };')(...Object.values(env));
+const api = new Function(...Object.keys(env), 'const warehouseRowSignatures = new WeakMap(); let whSearchBusy = false, renderedOldPins = null;' + constLine('isStarProtected') +
+  ['removeLegacyWarehousePin', 'showWarehouseGuardNotice', 'hasWarehouseGuard', 'refreshWarehouse', 'getLockReason', 'warehouseItemId', 'bulkWhLock'].map(slice).join('\n') + 'return { refreshWarehouse, getLockReason, bulkWhLock };')(...Object.values(env));
 let ok = true; const check = (label, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + label); ok &&= cond; };
 const row = id => document.querySelector(`img[src="/client/item/${id}.png"]`).closest('li');
 const status = () => document.querySelector('[data-ro-wh-status]').textContent;
@@ -36,8 +37,8 @@ check('只保留原生收藏按鈕，助手不攔截點擊', clicks === 1 && nat
 check('既有 ★ + neutral → 仍視為上鎖（自選保護）', api.getLockReason('910', '小草', '') === '舊版自選保護' && row(910).hasAttribute('data-roi-wh-locked'));
 row(909).querySelector('[data-ro-lock]').click();
 check('★ 物品按 🔒 不寫入 neutral，仍上鎖', state.whMarks[909] === undefined && api.getLockReason('909', '杰勒比結晶', '') === '舊版自選保護');
-check('並以既有 data-ro-wh-status 節點提示從舊清單移除', /舊版倉庫自選/.test(status()) && document.querySelectorAll('[data-ro-wh-status]').length === 1);
-check('★ 物品鎖頭提示文字為「至助手設定移除舊版自選」', /移除舊版自選/.test(row(909).querySelector('[data-ro-lock]').title));
+check('取消移除後保留舊版保護', Object.hasOwn(state.whPins,909));
+accepted = true;
 row(909).className = '';
 check('React 清空 class 後 ★ 列與鎖頭仍保留鎖定狀態', row(909).dataset.roiWhLocked === '' &&
   row(909).querySelector('[data-ro-lock]').dataset.roiWhBadge === 'lock');
@@ -47,6 +48,9 @@ state.whMarks[909] = 'lock'; api.refreshWarehouse(); row(909).querySelector('[da
 check('★ + 手動鎖按 🔓 → 移除手動鎖但不寫 neutral，★ 仍保護', state.whMarks[909] === undefined && api.getLockReason('909', '杰勒比結晶', '') === '舊版自選保護');
 api.bulkWhLock(document.querySelector('fieldset'), false);
 check('本頁全解略過 ★ 物品，只解非 ★ 物品', state.whMarks[911] === 'neutral' && state.whMarks[909] === undefined && /略過 2 種/.test(status()));
+state.customProtectWords = ['結晶'];
+row(909).querySelector('[data-ro-lock]').click();
+check('一般材料可以單獨移除舊自選且保留其他保護與其他物品', !Object.hasOwn(state.whPins,909) && Object.hasOwn(state.whPins,910) && api.getLockReason('909','杰勒比結晶','').includes('貴重詞') && clicks === 1);
 state.whProtectPins = false;
 check('關閉「清倉排除自選」時 ★ 不保護，可正常解鎖', api.getLockReason('910', '小草', '') === '');
 console.log(ok ? 'ALL PASS' : 'SOME FAIL');

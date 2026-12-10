@@ -438,7 +438,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.1 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -859,13 +859,7 @@
     oldPins.ontoggle = () => syncOldPins(settings);
     oldPins.querySelector('button').onclick = () => {
       const id = oldPins.querySelector('select').value;
-      if (!Object.hasOwn(state.whPins, id) ||
-          !confirm('從助手舊清單移除「' + state.whPins[id] + '」？此物品將回到一般倉庫保護規則。')) return;
-      if (state.whMarks[id] === 'neutral') setWarehouseEntry('marks', id, null);
-      setWarehouseEntry('pins', id, null);
-      renderedOldPins = null;
-      syncOldPins(settings);
-      refreshWarehouse();
+      removeLegacyWarehousePin(id);
     };
     bindSetting('c-price-lock', (input) => savePriceOptions({ enabled: input.checked }));
     bindSetting('c-price-threshold', (input) => {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手
 // @namespace    local.ro-idle.warehouse-helper
-// @version      3.6.5
+// @version      3.6.5.1
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -1522,6 +1522,17 @@
     const pane = field?.parentElement?.parentElement;
     return [...(pane?.querySelectorAll('button[aria-expanded]') || [])].some(button => button.textContent.includes('保護設定'));
   }
+  function removeLegacyWarehousePin(id) {
+    if (!Object.hasOwn(state.whPins, id) ||
+        !confirm('從助手舊版自選移除「' + state.whPins[id] + '」？其他保護規則仍會生效。')) return false;
+    if (state.whMarks[id] === 'neutral') setWarehouseEntry('marks', id, null);
+    setWarehouseEntry('pins', id, null);
+    renderedOldPins = null;
+    const pane = document.querySelector('#pane-cfg');
+    if (pane) syncOldPins(pane);
+    refreshWarehouse();
+    return true;
+  }
   function getLockReason(id, name, text, li, usesNativeGuard = false) {
     const badge = li?.querySelector('span[aria-label][title*="不能手動賣給商店"], span[aria-label][title*="不能賣給商店"]');
     if (badge) return '遊戲保護：' + badge.getAttribute('aria-label');
@@ -1847,12 +1858,16 @@
             e.preventDefault(); e.stopPropagation();
             const id = warehouseItemId(li);
             if (!id) return;
-            const nowLocked = Boolean(getLockReason(id, clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent), clean(li.textContent), li, hasWarehouseGuard(f)));
-            if (nowLocked && state.whMarks[id] !== 'lock' && isStarProtected(id)) {
-              const status = li.closest('fieldset')?.querySelector('[data-ro-wh-status]');
-              if (status) status.textContent = '這項物品受舊版自選保護。可到助手設定的「舊版倉庫自選」移除。';
+            const current = getLockReason(id, clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent), clean(li.textContent), li, hasWarehouseGuard(f));
+            if (current.startsWith('遊戲保護：')) { refreshWarehouse(); return; }
+            if (current === '舊版自選保護') {
+              if (removeLegacyWarehousePin(id)) {
+                const status = f.querySelector('[data-ro-wh-status]');
+                if (status) status.textContent = '已移除此物品的舊版自選，並重新核對保護規則。';
+              }
               return;
             }
+            const nowLocked = Boolean(current);
             setWarehouseEntry('marks', id, nowLocked ? (isStarProtected(id) ? null : 'neutral') : 'lock');
             if (nowLocked) setWarehouseEntry('autoLocks', id, null);
             refreshWarehouse();
@@ -1861,10 +1876,10 @@
         }
         lBtn.dataset.roLock = id;
         lBtn.dataset.roiWhBadge = locked ? 'lock' : 'unlock';
-        const lbl = locked ? '🔒 已鎖' : '🔓';
+        const lbl = reason === '舊版自選保護' ? '🔒 舊版自選' : locked ? '🔒 已鎖' : '🔓';
         if (lBtn.textContent !== lbl) lBtn.textContent = lbl;
         lBtn.disabled = reason.startsWith('遊戲保護：');
-        lBtn.title = lBtn.disabled ? reason + '（請使用遊戲保護設定）' : locked ? `${name} (#${id})｜${reason}\n${reason === '舊版自選保護' ? '請至助手設定移除舊版自選' : '點擊解鎖'}` : `點擊鎖定 ${name}`;
+        lBtn.title = lBtn.disabled ? reason + '（請使用遊戲保護設定）' : locked ? `${name} (#${id})｜${reason}\n${reason === '舊版自選保護' ? '點擊移除此物品的舊版自選' : '點擊解鎖'}` : `點擊鎖定 ${name}`;
         warehouseRowSignatures.set(li, signature(clean(li.textContent)));
       }
     }
@@ -5761,7 +5776,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.1</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -6182,13 +6197,7 @@
     oldPins.ontoggle = () => syncOldPins(settings);
     oldPins.querySelector('button').onclick = () => {
       const id = oldPins.querySelector('select').value;
-      if (!Object.hasOwn(state.whPins, id) ||
-          !confirm('從助手舊清單移除「' + state.whPins[id] + '」？此物品將回到一般倉庫保護規則。')) return;
-      if (state.whMarks[id] === 'neutral') setWarehouseEntry('marks', id, null);
-      setWarehouseEntry('pins', id, null);
-      renderedOldPins = null;
-      syncOldPins(settings);
-      refreshWarehouse();
+      removeLegacyWarehousePin(id);
     };
     bindSetting('c-price-lock', (input) => savePriceOptions({ enabled: input.checked }));
     bindSetting('c-price-threshold', (input) => {

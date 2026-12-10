@@ -59,6 +59,17 @@
     const pane = field?.parentElement?.parentElement;
     return [...(pane?.querySelectorAll('button[aria-expanded]') || [])].some(button => button.textContent.includes('保護設定'));
   }
+  function removeLegacyWarehousePin(id) {
+    if (!Object.hasOwn(state.whPins, id) ||
+        !confirm('從助手舊版自選移除「' + state.whPins[id] + '」？其他保護規則仍會生效。')) return false;
+    if (state.whMarks[id] === 'neutral') setWarehouseEntry('marks', id, null);
+    setWarehouseEntry('pins', id, null);
+    renderedOldPins = null;
+    const pane = document.querySelector('#pane-cfg');
+    if (pane) syncOldPins(pane);
+    refreshWarehouse();
+    return true;
+  }
   function getLockReason(id, name, text, li, usesNativeGuard = false) {
     const badge = li?.querySelector('span[aria-label][title*="不能手動賣給商店"], span[aria-label][title*="不能賣給商店"]');
     if (badge) return '遊戲保護：' + badge.getAttribute('aria-label');
@@ -384,12 +395,16 @@
             e.preventDefault(); e.stopPropagation();
             const id = warehouseItemId(li);
             if (!id) return;
-            const nowLocked = Boolean(getLockReason(id, clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent), clean(li.textContent), li, hasWarehouseGuard(f)));
-            if (nowLocked && state.whMarks[id] !== 'lock' && isStarProtected(id)) {
-              const status = li.closest('fieldset')?.querySelector('[data-ro-wh-status]');
-              if (status) status.textContent = '這項物品受舊版自選保護。可到助手設定的「舊版倉庫自選」移除。';
+            const current = getLockReason(id, clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent), clean(li.textContent), li, hasWarehouseGuard(f));
+            if (current.startsWith('遊戲保護：')) { refreshWarehouse(); return; }
+            if (current === '舊版自選保護') {
+              if (removeLegacyWarehousePin(id)) {
+                const status = f.querySelector('[data-ro-wh-status]');
+                if (status) status.textContent = '已移除此物品的舊版自選，並重新核對保護規則。';
+              }
               return;
             }
+            const nowLocked = Boolean(current);
             setWarehouseEntry('marks', id, nowLocked ? (isStarProtected(id) ? null : 'neutral') : 'lock');
             if (nowLocked) setWarehouseEntry('autoLocks', id, null);
             refreshWarehouse();
@@ -398,10 +413,10 @@
         }
         lBtn.dataset.roLock = id;
         lBtn.dataset.roiWhBadge = locked ? 'lock' : 'unlock';
-        const lbl = locked ? '🔒 已鎖' : '🔓';
+        const lbl = reason === '舊版自選保護' ? '🔒 舊版自選' : locked ? '🔒 已鎖' : '🔓';
         if (lBtn.textContent !== lbl) lBtn.textContent = lbl;
         lBtn.disabled = reason.startsWith('遊戲保護：');
-        lBtn.title = lBtn.disabled ? reason + '（請使用遊戲保護設定）' : locked ? `${name} (#${id})｜${reason}\n${reason === '舊版自選保護' ? '請至助手設定移除舊版自選' : '點擊解鎖'}` : `點擊鎖定 ${name}`;
+        lBtn.title = lBtn.disabled ? reason + '（請使用遊戲保護設定）' : locked ? `${name} (#${id})｜${reason}\n${reason === '舊版自選保護' ? '點擊移除此物品的舊版自選' : '點擊解鎖'}` : `點擊鎖定 ${name}`;
         warehouseRowSignatures.set(li, signature(clean(li.textContent)));
       }
     }
