@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手
 // @namespace    local.ro-idle.warehouse-helper
-// @version      3.6.5.2
+// @version      3.6.5.3
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -5799,7 +5799,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.2</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.3</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -8864,6 +8864,42 @@
     return attachments;
   }
 
+  function planWarehouseMail(rows, snapshot, pack, attachmentLimit) {
+    const capacity = snapshot.derived?.weightMax * 0.9 - snapshot.weight;
+    const slots = Math.min(attachmentLimit, 100 - snapshot.inventory.length);
+    if (!Number.isFinite(capacity) || capacity <= 0 || slots < 1) throw Error('背包剩餘格數或負重不足');
+    // 相同滿載批次只記一次，預覽大量材料時不建立逐封清單。
+    const runs = [];
+    let parts = [], weight = 0;
+    const flush = () => {
+      if (parts.length) runs.push({parts, repeat:1});
+      parts = []; weight = 0;
+    };
+    for (const row of rows) {
+      let left = row.qty;
+      const unit = pack.items.get(row.id)?.weight;
+      if (!Number.isSafeInteger(left) || left < 1 || !Number.isFinite(unit) || unit < 0)
+        throw Error('數量或負重資料不足');
+      const fits = free => unit === 0 ? left : Math.min(left, Math.ceil(free / unit) - 1);
+      if (fits(capacity) < 1) throw Error(row.name + '：目前連一件也無法領出');
+      while (left > 0) {
+        const qty = fits(capacity - weight);
+        if (qty < 1 || parts.length >= slots) { flush(); continue; }
+        if (!parts.length && qty < left) {
+          const repeat = Math.floor(left / qty);
+          runs.push({parts:[{...row, qty}], repeat});
+          left -= repeat * qty;
+        } else {
+          parts.push({...row, qty});
+          weight += unit * qty;
+          left -= qty;
+        }
+      }
+    }
+    flush();
+    return runs;
+  }
+
   function mailSelection(li, batch) {
     const field = li.closest('fieldset');
     const grid=li.closest('[role="group"][aria-label="倉庫"]');
@@ -8901,11 +8937,10 @@
       });
     }
     if(!entries.length)throw Error('請先勾選物品');
-    const usesGuard = grid ? true : hasWarehouseGuard(field);
-    return entries.map(({row,qty})=>mailRow(row,qty,grid,field,usesGuard));
+    return entries.map(({row,qty})=>mailRow(row,qty));
   }
 
-  function mailRow(row,qty,grid,field,usesGuard = grid ? true : hasWarehouseGuard(field),knownVisible = false) {
+  function mailRow(row,qty,knownVisible = false) {
     const info=row.querySelector('button[aria-label$="的物品資訊"]');
     const name=clean(info?.getAttribute('aria-label')?.replace(/的物品資訊$/,''));
     const readIdentity=()=>info ? warehouseFavoriteRow(info) : null;
@@ -8914,8 +8949,6 @@
     const checkRow = (isVisible, cur) => {
       if (!isVisible || !sid || !id || !name || positiveId(cur?.sid ?? getReactFiber(row)?.key)!==sid ||
           Number(cur?.id ?? warehouseItemId(row))!==id) throw Error('倉庫列已變動，請重新選取');
-      const reason = getLockReason(id,name,clean(row.textContent),row,usesGuard);
-      if(reason) throw Error(name+'：'+reason);
     };
     checkRow(knownVisible || visible(row), initial);
     const verify = () => checkRow(visible(row), readIdentity());
@@ -8971,7 +9004,8 @@
       const {view,mail,townFee}=initial;
       const validateStack=(row,data)=>{
         const item=data.stacks.get(row.sid), def=data.pack.items.get(row.id);
-        if(data.guard.lock?.includes(row.id) || !item || item.itemId!==row.id || !def || def.noTrade || item.locked || item.bound ||
+        if (data.guard.lock?.includes(row.id) || item?.locked) throw Error(row.name+'：遊戲已上鎖，請先在遊戲解除鎖定再寄送');
+        if(!item || item.itemId!==row.id || !def || def.noTrade || item.bound ||
             !positiveId(item.qty) || (row.spec && row.spec!==mailSpec(item))) throw Error(row.name+' 無法寄送或庫存已變動');
         return item;
       };
@@ -9011,7 +9045,6 @@
       const choices=new Map();
       const grid=li.closest('[role="group"][aria-label="倉庫"]');
       const field=li.closest('fieldset');
-      const usesGuard=grid ? true : hasWarehouseGuard(field);
       const candidates=grid
         ? [...grid.querySelectorAll('button[aria-label$="的物品資訊"]')].map(info=>info.parentElement)
         : field.querySelectorAll(':scope > ul > li');
@@ -9021,7 +9054,7 @@
       for(const candidate of candidates){
         if(!visible(candidate))continue;
         try{
-          const row=mailRow(candidate,1,grid,field,usesGuard,true);
+          const row=mailRow(candidate,1,true);
           const item=stacks.get(row.sid);
           if(eligible(row,item,initial)) choices.set(row.sid,row);
         }catch{ /* 排除隱藏、受保護或無法辨識的物品列。 */ }
@@ -9051,8 +9084,7 @@
         picker.value='';
         picker.disabled=available===0 || (!batch && rows.length>=limit);
         send.disabled=!rows.length;
-        const letters=Math.ceil(rows.length/limit);
-        status.textContent='已選 '+rows.length+' 項，每封上限 '+limit+' 項 · '+letters+' 封，共 '+letters*(mail.fee+2*townFee)+' Zeny';
+        status.textContent='已選 '+rows.length+' 項，每封上限 '+limit+' 項；核對時依負重計算封數與費用';
       }
       picker.onchange=()=>{
         const row=choices.get(Number(picker.value));
@@ -9082,12 +9114,16 @@
       footer.prepend(back,send);updateSelection();
       send.onclick=async()=>{
         if(running || hasActiveOperation() || !rows.length)return;
-        const letters=Math.ceil(rows.length/limit), cost=letters*(mail.fee+2*townFee);
+        let current = [];
+        const delivered = new Map();
         let sent=0,phase='尚未領倉',started=false;
         try {
           check();const dest=to.value.trim();
           if(!dest || state.chars.some(c=>c.name===dest))throw Error('請輸入不同帳號且互為好友的角色');
           for(const r of rows){r.qty=r.units.valueAsNumber;r.verify();if(!positiveId(r.qty)||r.qty>Number(r.units.max))throw Error('數量超出庫存');}
+          const runs = planWarehouseMail(rows, view.snapshot, initial.pack, limit);
+          const letters = runs.reduce((n, run) => n + run.repeat, 0), cost = letters * (mail.fee + 2*townFee);
+          if (!Number.isSafeInteger(cost) || cost > view.snapshot.character.zeny) throw Error('分封寄送費用超過餘額');
           if(review.hidden){
             const summaryCard=element('div');
             summaryCard.style.cssText='display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;padding:8px 10px;margin-bottom:8px;background:var(--roi-panel);border:1px solid var(--roi-edge-soft);border-radius:var(--roi-radius-sm);font-size:12.5px;';
@@ -9111,16 +9147,15 @@
           for(const el of dlg.querySelectorAll('input,select,button'))el.disabled=el!==close;
           close.textContent='停止後續寄送';
           const guard=()=>{check();if(stop)throw Error('已手動停止');};
-          const chunks=[];
-          for(let i=0;i<rows.length;i+=limit)chunks.push(rows.slice(i,i+limit));
-          for(const chunk of chunks){
+          for (const {parts:chunk, repeat} of runs) for (let part = 0; part < repeat; part++) {
+            current = chunk;
+            phase = '本封尚未領倉';
             guard();const data=await load();guard();
             const s=data.view.snapshot;
             if(s.mapId!==view.snapshot.mapId || data.townFee!==townFee || data.mail.fee!==mail.fee || data.mail.maxItems!==mail.maxItems ||
                 !(s.character.zeny>=(letters-sent)*(mail.fee+2*townFee)))throw Error('地圖、費用或餘額已變動');
             let weight=0;
             for(const r of chunk){
-              if(getLockReason(r.id,r.name,r.name,null,true))throw Error(r.name+' 目前受到保護');
               const item=validateStack(r,data),w=data.pack.items.get(r.id).weight;
               if(item.qty<r.qty || !Number.isFinite(w)||w<0)throw Error('庫存或負重資料不足');
               weight+=w*r.qty;
@@ -9135,15 +9170,16 @@
             if(attachments.some(a=>!((typeof a.uid==='string' && a.uid.length>0) || positiveId(a.uid))) || attachments.length>limit || attachments.some(a=>Object.values(next.snapshot.equipment||{}).includes(a.uid)))throw Error('附件超過上限或已穿戴');
             guard();phase='寄件已送出，請核對寄件匣';
             await partyCommand(actor,{type:'mailSend',to:dest,note:'',items:attachments},next.commandRevision);
+            for (const r of chunk) delivered.set(r.sid, (delivered.get(r.sid) || 0) + r.qty);
+            current = [];
             sent++;phase='本封已寄出';status.textContent='已寄 '+sent+' / '+letters+' 封';
             if(sent===1)GM_setValue(key,[dest,...recent().filter(n=>n!==dest)].slice(0,8));
           }
         }catch(error){
           const names=items=>items.map(r=>r.name+' ×'+r.qty).join('、');
-          const done=rows.slice(0,sent*limit), current=rows.slice(sent*limit,(sent+1)*limit);
-          const remaining=rows.slice((sent+1)*limit);
-          status.textContent=['已寄 '+sent+' 封'+(done.length?'（'+names(done)+'）':''),
-            phase+(current.length?'：'+names(current):''),remaining.length?'尚未處理：'+names(remaining):'',error.message].filter(Boolean).join(' · ');
+          const remaining = rows.map(r => ({name:r.name, qty:r.qty-(delivered.get(r.sid)||0)-
+            (current.find(part=>part.sid===r.sid)?.qty||0)})).filter(r=>r.qty>0);
+          status.textContent=['已寄 '+sent+' 封', phase+(current.length?'：'+names(current):''), remaining.length?'尚未處理：'+names(remaining):'', error.message].filter(Boolean).join(' · ');
         }
         finally{if(running){running=warehouseMailBusy=false;close.textContent='關閉';if(!started)for(const el of dlg.querySelectorAll('input,select,button'))el.disabled=false;}}
       };

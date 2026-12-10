@@ -8,18 +8,19 @@ async function run(scenario){
   const w=new JSDOM('<main><fieldset><legend>倉庫</legend><ul></ul></fieldset><input id="edit"></main>',{runScripts:'outside-only',url:'https://ro-idle.app'}).window;
   const d=w.document, storage={fees:{town:5},items:[{sid:1,itemId:20,refine:2,qty:2},{sid:2,itemId:20,refine:4,qty:1}]};
   const snap={mapId:'town',inventory:[{uid:9,itemId:20,refine:2,qty:4}],equipment:{},weight:1,derived:{weightMax:100},character:{zeny:1000}};
+  if(scenario==='heavy'){storage.items[0].qty=20000;snap.derived.weightMax=10000;}
   let rev=0;const calls=[], mem=new Map(), view=()=>structuredClone({characterId:1,commandRevision:rev,snapshot:snap});
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.onclose();};
   Object.defineProperty(d,'hidden',{value:false});
   Object.assign(w,{visible:el=>!!el?.isConnected && !el.hidden,clean:v=>String(v||'').trim(),positiveId:v=>Number.isSafeInteger(+v)&&+v>0?+v:null,
     getReactFiber:el=>({key:el?.dataset.sid}),warehouseItemId:r=>r.dataset.id,warehouseFavoriteRow:()=>null,
-    getLockReason:()=>'',hasWarehouseGuard:()=>true,warehouseTotal:(_,act)=>act==='取出'?(scenario==='hidden'?3:2):null,
+    getLockReason:()=> '遊戲保護：★ 收藏',hasWarehouseGuard:()=>true,warehouseTotal:(_,act)=>act==='取出'?(scenario==='hidden'?3:2):null,
     isPlainRecord:v=>!!v&&typeof v==='object'&&!Array.isArray(v),element:(tag,text)=>{let el=d.createElement(tag);el.textContent=text||'';return el;},
     findTownSearchUI:()=>null,ITEM_NAME_CACHE:new Map(),refineSpecKey:x=>String(x.itemId),state:{activeCharId:1,chars:[{id:1,name:'自己'}]},
     refineIdentityEpoch:1,hasActiveOperation:()=>false,GM_getValue:(k,v)=>mem.get(k)??v,GM_setValue:(k,v)=>mem.set(k,v),
     loadLootPack:async()=>({items:new Map([[20,{weight:1}]])}),confirm:()=>scenario!=='cancel',alert:()=>{},
-    partyApiJson:async p=>p.endsWith('/social')?{friends:[{name:'好友',mutual:true},{name:'單向',mutual:false}]}:p.endsWith('/mail')?{fee:2,maxItems:scenario==="add"?2:1}:p.endsWith('item-guard')?{guard:{}}:p.endsWith('/storage')?{storage}:view(),
+    partyApiJson:async p=>p.endsWith('/social')?{friends:[{name:'好友',mutual:true},{name:'單向',mutual:false}]}:p.endsWith('/mail')?{fee:2,maxItems:scenario==="add"?2:1}:p.endsWith('item-guard')?{guard:{fav:[20]}}:p.endsWith('/storage')?{storage}:view(),
     partyCommand:async(_,cmd)=>{
       calls.push(cmd);
       if(cmd.type==='storageWithdraw'){
@@ -64,14 +65,20 @@ async function run(scenario){
       assert.equal(extra.disabled,true);
       assert.match(dialog.textContent,/已選 2 項，每封上限 2 項/);
     }
+    if(scenario==='heavy') dialog.querySelector('input[type=number]').value='20000';
     pick.value='好友';pick.onchange();
     await [...dialog.querySelectorAll('button')].find(b=>b.textContent==='核對並寄送').onclick();
     assert.equal(calls.length,0);
+    if(scenario==='heavy') assert.match(dialog.textContent,/4 封，共 48 Zeny/);
     if(scenario==='cancel'){[...dialog.querySelectorAll('button')].find(b=>b.textContent==='返回修改').click();assert.equal(dialog.querySelector('input').value,'好友');return;}
     await [...dialog.querySelectorAll('button')].find(b=>b.textContent==='確認寄出').onclick();
     if(scenario==='switch'){assert.equal(calls.length,1);return;}
     if(scenario==='partial')assert.match(dialog.textContent,/已寄 1 封.*核對寄件匣/);
     const sent=calls.filter(c=>c.type==='mailSend');
+    if(scenario==='heavy'){
+      assert.deepEqual(sent.map(c=>c.items[0].qty),[8998,8998,2004,1]);
+      assert.equal(storage.items[0].qty,0);assert.equal(snap.inventory[0].qty,4);return;
+    }
     if(scenario==='add'){
       assert.equal(calls.length,2);
       assert.deepEqual(JSON.parse(JSON.stringify(sent[0].items)),[{uid:9,qty:1},{uid:10,qty:1}]);return;
@@ -108,4 +115,4 @@ async function verifyWarehouseRefresh(){
     }
   }finally{w.close();}
 }
-(async()=>{await verifyWarehouseRefresh();for(const s of ['add','single','batch','hidden','switch','cancel','timeout','partial','modern'])await run(s);console.log('PASS 右鍵範圍、單件與批量分封、異規格、合併堆疊、取消、隱藏勾選、切角與不明結果不重送');})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{await verifyWarehouseRefresh();for(const s of ['heavy','add','single','batch','hidden','switch','cancel','timeout','partial','modern'])await run(s);console.log('PASS 右鍵範圍、單件與批量分封、異規格、合併堆疊、取消、隱藏勾選、切角與不明結果不重送');})().catch(e=>{console.error(e);process.exitCode=1;});
