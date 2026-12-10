@@ -40,14 +40,36 @@
         /^(☆ 收藏|★ 取消收藏)$/.test(clean(el.textContent)) &&
         getCommittedProps(el, p => p.st?.sid === row.sid && p.st.itemId === row.id));
     };
+    const expanded = row.modern ? 'aria-pressed' : 'aria-expanded';
+    const temporary = info.getAttribute(expanded) === 'false';
+    const list = row.modern || info.closest('ul');
+    const previousInfo = temporary && list?.querySelector('button[aria-label$="的物品資訊"][' + expanded + '="true"]');
+    const previousRow = previousInfo && warehouseFavoriteRow(previousInfo);
+    const mask = row.modern?.parentElement || info.closest('li');
     favoritePending = true;
     button.disabled = true;
     try {
-      if (info.getAttribute(row.modern ? 'aria-pressed' : 'aria-expanded') === 'false') info.click();
-      const native = await waitForUi(control, { shouldAbort: stale });
-      if (!native || stale() || control() !== native || native.disabled || native.getAttribute('aria-pressed') !== String(previous)) return;
-      native.click();
-      await waitForUi(() => control()?.getAttribute('aria-pressed') === String(!previous), { shouldAbort: stale });
+      try {
+        if (temporary) {
+          mask.dataset.roiFavoritePending = '';
+          info.click();
+        }
+        const native = await waitForUi(control, { shouldAbort: stale });
+        if (!native || stale() || control() !== native || native.disabled || native.getAttribute('aria-pressed') !== String(previous)) return;
+        native.click();
+      } finally {
+        try {
+          if (temporary && !stale() && info.getAttribute(expanded) === 'true') {
+            const old = previousInfo && previousInfo.isConnected && warehouseFavoriteRow(previousInfo);
+            const restore = old && old.sid === previousRow?.sid && old.id === previousRow?.id ? previousInfo : info;
+            restore.click();
+            await waitForUi(() => info.getAttribute(expanded) !== 'true', { shouldAbort: stale });
+          }
+        } finally {
+          if (temporary) delete mask.dataset.roiFavoritePending;
+        }
+      }
+      await waitForUi(() => warehouseFavoriteView(filter)?.guard?.fav?.includes(row.id) === !previous, { shouldAbort: stale });
     } finally {
       favoritePending = false;
       if (button.isConnected) button.disabled = false;

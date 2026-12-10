@@ -327,6 +327,7 @@
       #ro-helper-hud[data-roi-hud-yield] { pointer-events:none; }
       #ro-helper-hud[data-roi-hud-yield] > #ro-hud-card { visibility:hidden; pointer-events:none; }
       #ro-helper-hud[data-roi-hud-yield] > #ro-fab { display:flex !important; position:fixed; left:var(--roi-hud-yield-x); top:var(--roi-hud-yield-y); pointer-events:auto; cursor:pointer !important; }
+      li[data-roi-favorite-pending] > div, [data-roi-favorite-pending] > [role="region"][aria-label="倉庫物品資訊"] { display:none !important; }
       #ro-hud-card { background:var(--roi-surface); backdrop-filter:blur(10px); color:var(--roi-text); border:1px solid var(--roi-frame); border-radius:var(--roi-radius); box-sizing:border-box; width:min(360px,calc(100vw - 8px)); max-height:calc(100vh - 8px); max-height:calc(100dvh - 8px); box-shadow:0 12px 32px var(--roi-shadow); font-size:12px; line-height:1.45; overflow:auto; }
       #ro-drag { position:sticky; top:0; z-index:1; display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 11px; background:var(--roi-title); border-bottom:1px solid var(--roi-edge); font-weight:700; font-size:12.5px; letter-spacing:.01em; color:var(--roi-title-text); cursor:move; }
       #ro-min-btn { background:color-mix(in srgb,var(--roi-title-text) 12%,transparent); color:var(--roi-title-text); border:1px solid color-mix(in srgb,var(--roi-title-text) 22%,transparent); border-radius:var(--roi-radius-sm); padding:2px 8px; cursor:pointer; font-weight:700; line-height:1.2; transition:background .15s ease; }
@@ -438,7 +439,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.1 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.2 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">

@@ -39,6 +39,10 @@ async function check(modern) {
       info.setAttribute(expanded, 'false');
       fiber(info, modern ? { r: { key: it.sid, itemId: it.itemId }, onInfo() {} } : { it, onToggle() {} });
       info.onclick = () => {
+        const wasOpen = info.getAttribute(expanded) === 'true';
+        for (const other of panel.querySelectorAll('button[aria-label$="的物品資訊"]')) other.setAttribute(expanded,'false');
+        panel.querySelector('[data-native]')?.remove();
+        if (wasOpen) return;
         info.setAttribute(expanded, 'true');
         renderControl(modern ? panel.querySelector('[role="region"]') : row, it);
       };
@@ -50,11 +54,18 @@ async function check(modern) {
     buttons[0].click(); buttons[0].click();
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(calls, 1); assert.deepEqual(buttons.map(b => b.textContent), ['★', '★']);
+    const infos = [...panel.querySelectorAll('button[aria-label$="的物品資訊"]')];
+    const attr = modern ? 'aria-pressed' : 'aria-expanded';
+    assert.ok(infos.every(el => el.getAttribute(attr) === 'false'));
+    assert.ok(!panel.querySelector('[data-roi-favorite-pending]'));
+    infos[0].click();
     panel.querySelector('[data-native]').click(); w.refreshStars();
     assert.deepEqual(buttons.map(b => b.getAttribute('aria-pressed')), ['false', 'false']);
     buttons[1].click(); await new Promise(resolve => setTimeout(resolve, 10));
     buttons[1].click(); await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(calls, 4); assert.deepEqual(guard.fav, []);
+    assert.equal(infos[0].getAttribute(attr),'true');
+    assert.equal(infos[1].getAttribute(attr),'false');
     // React 切換物品時，取得原生按鈕到送出點擊之間可能重用同一塊詳情。
     buttons[1].click();
     const host = modern ? panel.querySelector('[role="region"]') : buttons[1].closest('li');
