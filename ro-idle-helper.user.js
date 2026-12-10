@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手
 // @namespace    local.ro-idle.warehouse-helper
-// @version      3.6.4
+// @version      3.6.5
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -3270,14 +3270,70 @@
         }
         toolbar.append(row);
       };
-      addGroup('action', '批次動作', [
+      const attackModes = [
         ['attack', '主動打'], ['priority', '優先打'], ['defend', '被打才還手'], ['lure', '引怪']
-      ]);
+      ];
+      const localRow = element('div');
+      const localAction = element('select');
+      localAction.className = 'xp-input roi-select';
+      localAction.setAttribute('aria-label', '本圖攻擊方式');
+      for (const [value, label] of attackModes) {
+        const option = element('option', value === 'defend' ? '不主動打（被打才還手）' : label);
+        option.value = value;
+        localAction.append(option);
+      }
+      localAction.value = 'defend';
+      const applyLocal = element('button', '套用到本圖草稿');
+      applyLocal.type = 'button';
+      applyLocal.className = 'roi-btn roi-btn-sm';
+      const scope = element('span');
+      scope.dataset.roiAttackMap = '';
+      localRow.append(scope, localAction, applyLocal);
+      toolbar.append(localRow);
+      applyLocal.onclick = () => {
+        try {
+          const editor = getCommittedProps(monHost.querySelector(monsterSelectSelector), isMonsterDraft);
+          const map = editor?.draft.lockMap;
+          const key = localAction.value;
+          const raw = editor?.mapMonsters;
+          if (!map || map !== scope.dataset.map || !Array.isArray(raw) || !attackModes.some(([value]) => value === key)) {
+            setModeStatus('請確認目標地圖後再套用，草稿未變更', 'warn'); return;
+          }
+          const ids = new Set(raw.map(entry => positiveId(entry?.id ?? entry?.monsterId ?? entry)));
+          if (ids.has(null)) { setModeStatus('無法確認本圖怪物，草稿未變更', 'warn'); return; }
+          const draft = editor.draft;
+          const rules = readMonsterRules(draft);
+          const local = rules.filter(rule => ids.has(Number(rule.monsterId)));
+          const changed = local.filter(rule => rule.action !== key);
+          if (changed.length) {
+            const edits = new Set(changed.map(rule => Number(rule.monsterId)));
+            // 維持原有順序，只搬移本次改動的舊格式規則。
+            const originals = draft.monsterRules || [];
+            const known = new Set(originals.map(rule => Number(rule.monsterId)));
+            const monsterRules = originals.map(rule => edits.has(Number(rule.monsterId)) ? {...rule, action:key} : rule);
+            for (const rule of changed) if (!known.has(Number(rule.monsterId))) monsterRules.push({...rule, action:key});
+            if (monsterRules.length > 200) { setModeStatus('超過 200 隻上限，草稿未變更', 'warn'); return; }
+            editor.update({monsterRules,
+              targets:{...draft.targets, blacklist:draft.targets.blacklist.filter(id => !edits.has(Number(id)))},
+              escape:{...draft.escape, dangerMonsters:draft.escape.dangerMonsters.filter(id => !edits.has(Number(id)))}});
+          }
+          setModeStatus('本圖已列入 ' + local.length + ' 種，修改 ' + changed.length + ' 種' + (changed.length ? '，請按「套用設定」' : '，草稿未變更'));
+        } catch (error) { setModeStatus(error.message, 'error'); }
+      };
+      addGroup('action', '全部怪物動作', attackModes);
       addGroup('escape', '批次逃生', [
         ['', '不逃'], ['sight', '看到就逃'], ['attacked', '被打才逃'], ['afterTarget', '被打時先打完目標再逃']
       ]);
       toolbar.append(status);
       monHost.append(toolbar);
+    }
+    const scope = monHost?.querySelector('[data-roi-attack-map]');
+    if (scope) {
+      const map = getCommittedProps(monSel, isMonsterDraft)?.draft.lockMap || '';
+      if (scope.dataset.map !== map) {
+        scope.dataset.map = map;
+        scope.textContent = '本圖攻擊方式（' + (map || '地圖待確認') + '） ';
+      }
     }
     if (monAnchor && !monsterSyncPanels.has(monAnchor)) {
       monsterSyncPanels.set(monAnchor, createMonsterSyncPanel(monAnchor, openKore));
@@ -5705,7 +5761,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.4</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">

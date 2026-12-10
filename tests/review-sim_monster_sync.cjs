@@ -80,6 +80,23 @@ try {
     assert.ok(!document.querySelector('[data-roi-mon-auto]'));
     assert.equal(changes.length, 0);
   });
+  check('只改本圖攻擊，保留外圖、逃生、門檻與原始草稿', () => {
+    const apply = [...host.querySelectorAll('button')].find(b => b.textContent === '套用到本圖草稿');
+    props.draft.lockMap = 'b';
+    apply.click();
+    assert.equal(changes.length, 0);
+    props.draft.lockMap = 'a';
+    apply.click();
+    assert.deepEqual(props.draft.monsterRules[0], original[0]);
+    assert.deepEqual(props.draft.monsterRules[1], {...original[1], action:'defend'});
+    assert.deepEqual(props.draft.monsterRules[2], {monsterId:50, action:'defend', escape:'sight'});
+    assert.deepEqual(props.draft.targets, initial.targets);
+    assert.equal(original[1].action, 'lure');
+    apply.click();
+    assert.equal(changes.length, 1);
+    props.draft = initial;
+    changes.length = 0;
+  });
   check('關閉同步時會依設定地圖標示名稱，保留個別控制與草稿', () => {
     const table = document.createElement('table');
     table.className = 'mc-table';
@@ -199,7 +216,7 @@ try {
   check('八種批次按鈕獨立套用動作與逃生，保留順序及其他條件', () => {
     const toolbar = document.querySelector('[data-roi-mon-modes]');
     assert.equal(document.querySelectorAll('[data-roi-mon-modes]').length, 1);
-    const buttons = [...toolbar.querySelectorAll('button')];
+    const buttons = [...toolbar.querySelectorAll('[role=group] button')];
     assert.equal(buttons.length, 8);
     props.draft = initial;
     for (const [index, action] of ['attack', 'priority', 'defend', 'lure'].entries()) {
