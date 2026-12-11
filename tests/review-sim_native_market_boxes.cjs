@@ -28,7 +28,7 @@ async function run() {
   const offers = (...items) => ({ params: { q: '劍' }, shops: [{ vendorId: 7, items }] });
   const component = attachFiber(field, { snap: {}, onBuy() {} }, offers(item, { ...item, price: 200, cartUid: 2 }, { ...item, price: 300, cartUid: 3, forged: { element: 'fire' } }));
   w.api.syncMktMount();
-  field.querySelector('[data-roi-browse-switch]').lastChild.click();
+  if (d.querySelector('[data-roi-market-browser]').hidden) field.querySelector('[data-roi-browse-switch]').lastChild.click();
   const rows = () => [...d.querySelectorAll('.roi-mkt-row')];
   assert.equal(rows().length, 2);
   assert.match(rows()[0].textContent, /100 Z/);
@@ -77,6 +77,39 @@ async function run() {
   assert.match(rows()[1].textContent, /短刀/); // 剩餘掛牌按價高至低
   assert.equal(requests.some(url => url.includes('/api/vending')), false);
   console.log('PASS 分區與細分類、插卡搜尋、收藏交集、價格排序及切換分類重設');
+
+  if (d.querySelector('.roi-market-help')) {
+    assert.equal(d.querySelector('[data-roi-market-browser]').nextElementSibling, field);
+    const nativeMode = d.querySelector('[data-roi-browse-switch] button:last-child');
+    nativeMode.click();
+    w.api.syncMktMount();
+    assert.equal(d.querySelector('[data-roi-market-browser]').hidden,true);
+    d.querySelector('[data-roi-browse-switch] button:first-child').click();
+    const form = field.querySelector('form');
+    w.HTMLElement.prototype.scrollIntoView = () => {};
+    form.addEventListener('submit',event=>{
+      event.preventDefault();
+      component.memoizedState.memoizedState = {...offers(dagger),params:{q:form.querySelector('input').value}};
+      w.api.syncMktMount();
+    });
+    const before = rows().map(row=>row.dataset.rkey);
+    rows()[1].querySelector('[data-act=find]').click();
+    await new Promise(resolve=>w.setTimeout(resolve,100));
+    assert.equal(form.querySelector('input').value,'短刀');
+    assert.deepEqual(rows().map(row=>row.dataset.rkey),before);
+    assert.equal(d.querySelector('[data-roi-market-browser]').hidden,false);
+    assert.equal(form.nextElementSibling.textContent,'返回分類繼續逛');
+    form.nextElementSibling.click();
+    assert.equal(d.activeElement,rows()[1].querySelector('[data-act=find]'));
+    assert.equal(d.querySelector('#roi-mkt-sort').value,'desc');
+    nativeMode.click();
+    field.remove();
+    w.api.syncMktMount();
+    d.body.append(field);
+    w.api.syncMktMount();
+    assert.equal(d.querySelector('[data-roi-market-browser]').hidden,false);
+    console.log('PASS 預設分類、原生切換、單品查價後回到原列、重進攤位預設分類');
+  }
 
   const native = d.createElement('button');
   native.className = 'xp-btn small'; native.textContent = '開箱…（一次開多個）'; d.body.append(native);

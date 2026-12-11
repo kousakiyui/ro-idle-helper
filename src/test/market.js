@@ -1,5 +1,6 @@
 
-  let mktView = false;
+  let mktView = true;
+  let marketSessionHost = null;
   let mktListings = [], mktCrossMap = new Map(), mktPrevPrices = new Map(), mktKeyMap = new Map();
   let mktFavs = new Set(readValidatedSetting('roi-favorites-v1', validateFavorites, []));
   const mktPanel = document.createElement('fieldset');
@@ -21,6 +22,11 @@
         .roi-mkt-row > :nth-child(4) { grid-column:1; grid-row:2; font-size:11px; }
       }
       #roi-mkt-tabs [aria-pressed="true"] { background:var(--roi-selected); border-color:var(--roi-frame); color:var(--roi-title-text); font-weight:700; }
+      .roi-market-help { margin:4px 0 10px;color:var(--roi-muted);font-size:12px; }
+      .roi-market-tools { display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px; }
+      #roi-mkt-q { flex:1 1 13em;min-width:0; }
+      [data-roi-browse-switch] { display:inline-flex;flex-wrap:wrap;gap:4px;margin-inline-start:6px; }
+      [data-roi-browse-switch] [aria-pressed="true"] { font-weight:bold;background:var(--roi-selected);border-color:var(--roi-frame); }
       .roi-flash-highlight { outline:2px solid var(--roi-warning) !important; background:var(--roi-warn-soft) !important; }
     `;
     (document.head || document.documentElement).append(mktStyle);
@@ -293,8 +299,9 @@
   }
 
   mktPanel.innerHTML = `
-    <legend class="legend" id="roi-mkt-leg">🏪 商品分類與比價 </legend>
-    <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;">
+    <legend class="legend" id="roi-mkt-leg">露天市集 </legend>
+    <p class="roi-market-help">要使用遊戲原本的攤位頁，請點上方「原生攤位」。</p>
+    <div class="roi-market-tools">
       <input type="search" id="roi-mkt-q" class="roi-input" aria-label="篩選已載入的商品或插卡" placeholder="搜尋商品或插卡名稱">
       <select id="roi-mkt-sort" class="roi-select" aria-label="商品排序"><option value="asc">價格低到高</option><option value="desc">價格高到低</option><option value="name">名稱</option></select>
       <label class="roi-chip"><input type="checkbox" id="roi-mkt-all"> 全市場（每輪完成 15 秒後更新）</label>
@@ -630,7 +637,7 @@
       const money = element('span', r.price.toLocaleString() + ' Z', getMoneyColorVars(r.price));
       money.className = 'roi-mc-text';
       const find = element('button', '🔍', 'margin-left:4px');
-      find.type = 'button'; find.className = 'roi-btn roi-btn-sm'; find.dataset.act = 'find'; find.title = '切回原生攤位定位購買 / 跨城搜尋';
+      find.type = 'button'; find.className = 'roi-btn roi-btn-sm'; find.dataset.act = 'find'; find.title = '查詢這項商品的跨城攤位'; find.setAttribute('aria-label','跨城查價：'+r.name);
       price.append(money, find);
       const seller = element('span', r.seller, clip);
       seller.append(element('small', ` (${TOWN_NAMES[r.city] || r.city}${src})`, 'color:var(--roi-info)'));
@@ -788,14 +795,38 @@
       } catch (error) { log('market', '收藏儲存失敗', error.name); }
       renderMkt();
     } else if (btn.dataset.act === 'find') {
+      lookupRowKey = r.key;
       triggerNativeTownSearch(r.base);
     }
   });
 
-  const mktSwitch = document.createElement('span'); mktSwitch.dataset.roiBrowseSwitch = ''; mktSwitch.style.cssText = 'display:inline-flex;gap:4px;margin-left:8px;';
-  const bNat = document.createElement('button'); bNat.className = 'xp-btn small'; bNat.textContent = '原生攤位'; bNat.onclick = () => { mktView = false; syncMktMount(); };
-  const bCat = document.createElement('button'); bCat.className = 'xp-btn small'; bCat.textContent = '📊 商品分類與比價'; bCat.onclick = () => { mktView = true; syncMktMount(); };
-  mktSwitch.append(bNat, bCat);
+  let lookupRowKey = null;
+  const returnToCatalog = element('button','返回分類繼續逛');
+  returnToCatalog.type = 'button';
+  returnToCatalog.className = 'xp-btn small';
+  returnToCatalog.onclick = () => {
+    const row = lookupRowKey && [...mktRowsBox.children].find(el => el.dataset.rkey === lookupRowKey)?.querySelector('[data-act="find"]');
+    const target = row || marketQuery;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'center'});
+    returnToCatalog.remove();
+  };
+  const mktSwitch = document.createElement('span');
+  mktSwitch.dataset.roiBrowseSwitch = '';
+  mktSwitch.setAttribute('role','group');
+  mktSwitch.setAttribute('aria-label','攤位瀏覽方式');
+  const bNat = element('button','原生攤位');
+  const bCat = element('button','商品分類與比價');
+  for (const button of [bCat,bNat]) {
+    button.type = 'button';
+    button.className = 'xp-btn small';
+    button.onclick = () => {
+      mktView = button === bCat;
+      returnToCatalog.remove();
+      syncMktMount();
+    };
+    mktSwitch.append(button);
+  }
 
   function findCityVendingFieldset() {
     return [...document.querySelectorAll('fieldset')].find((f) => {
@@ -833,9 +864,11 @@
     ensurePackItemsLoaded();
     refreshTownSearchResults(findTownSearchUI());
     const allFields = [...document.querySelectorAll('fieldset')].filter((f) => f !== mktPanel);
-    const searchField = allFields.find((f) => clean(roiPriceText([...f.children].find((e) => e.tagName === 'LEGEND') || document.createElement('span'))).startsWith('搜尋所有城鎮的攤位'));
+    const searchField = allFields.find((f) => !f.closest('[hidden],[inert],[aria-hidden="true"]') && clean(roiPriceText([...f.children].find((e) => e.tagName === 'LEGEND') || document.createElement('span'))).startsWith('搜尋所有城鎮的攤位'));
+    let firstMarketField = searchField;
     if (searchField) {
       const upperFields = allFields.filter((f) => f.parentElement === searchField.parentElement && /^(?:手推車|開攤|我的攤位|賣出紀錄)/.test(clean([...f.children].find((e) => e.tagName === 'LEGEND')?.textContent)));
+      firstMarketField = upperFields.find(field => field.compareDocumentPosition(searchField) & Node.DOCUMENT_POSITION_FOLLOWING) || searchField;
       upperFields.forEach((f) => { if (state.mktUpperFold) f.setAttribute('data-roi-native-fold', ''); else f.removeAttribute('data-roi-native-fold'); });
       const sLeg = [...searchField.children].find((e) => e.tagName === 'LEGEND');
       if (upperFields.length && sLeg) {
@@ -851,6 +884,8 @@
     const host = cf || searchField;
     if (!host || state.marketCategories === false) {
       stopMarketScan();
+      marketSessionHost = null;
+      returnToCatalog.remove();
       mktSwitch.remove();
       mktPanel.hidden = true;
       mktPanel.remove();
@@ -858,15 +893,31 @@
       return;
     }
     for (const previous of document.querySelectorAll('[data-roi-browse-hidden]')) if (previous !== cf) previous.removeAttribute('data-roi-browse-hidden');
-    if (mktPanel.previousElementSibling !== host) host.after(mktPanel);
+    if (!marketSessionHost?.isConnected) {
+      mktView = true;
+      marketLookupSequence++;
+      returnToCatalog.remove();
+    }
+    marketSessionHost = host;
+    const anchor = searchField || host;
+    const panelAnchor = firstMarketField || anchor;
+    if (mktPanel.nextElementSibling !== panelAnchor) panelAnchor.before(mktPanel);
+    for (const button of [bCat,bNat]) {
+      const pressed = String((button === bCat) === mktView);
+      if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed',pressed);
+    }
     const opening = mktView && mktPanel.hidden;
     mktPanel.hidden = !mktView;
     if (scanVisible()) scheduleMarketScan(); else stopMarketScan();
-    if (mktView && cf) cf.setAttribute('data-roi-browse-hidden', '');
+    if (mktView && cf) { if (!cf.hasAttribute('data-roi-browse-hidden')) cf.setAttribute('data-roi-browse-hidden', ''); }
     else cf?.removeAttribute('data-roi-browse-hidden');
-    const leg = mktView ? mktPanel.querySelector('#roi-mkt-leg') : [...host.children].find((e) => e.tagName === 'LEGEND');
+    const leg = mktView ? mktPanel.querySelector('#roi-mkt-leg') : [...anchor.children].find((e) => e.tagName === 'LEGEND');
     if (leg && mktSwitch.parentElement !== leg) leg.appendChild(mktSwitch);
-    const changed = syncNativeOffers(nativeMarketResult(searchField));
+    const nativeResult = nativeMarketResult(searchField);
+    // 放大鏡使用遊戲自己的查價表單，回應與分頁只屬於該次查價。
+    const lookupNames = assistantMarketQueries.get(searchField?.querySelector('form'));
+    const lookupResult = lookupNames?.size && (!nativeResult || lookupNames.has(nativeResult.params.q.trim()));
+    const changed = !lookupResult && syncNativeOffers(nativeResult);
     const p = cf && readFiberForUi(() => getCommittedProps(cf, (x) => Array.isArray(x.shops) && x.snap?.mapId));
     if (p === undefined) { if (opening || changed) renderMkt(); return; }
     syncMarketBalance(p?.snap, p?.characterId);

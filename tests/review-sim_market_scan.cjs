@@ -33,7 +33,7 @@ w.setTimeout=(f,ms,...args)=>nativeTimer(f,ms===250?0:ms,...args);
 (async()=>{
   const test=w.marketTest;
   test.syncMktMount();
-  d.querySelector('[data-roi-browse-switch]').lastChild.click();
+  assert.equal(d.querySelector('[data-roi-market-browser]').hidden,false);
   const check=d.querySelector('#roi-mkt-all');
   check.click();
   test.stopMarketScan();

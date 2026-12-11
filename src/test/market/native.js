@@ -66,12 +66,21 @@
     }
   }, true);
 
+  let marketLookupSequence = 0;
+  const assistantMarketQueries = new WeakMap();
+  let submittingLookup = false;
+  document.addEventListener('submit', event => {
+    if (!submittingLookup && assistantMarketQueries.has(event.target)) {
+      const input = event.target.querySelector('input:not([type]),input[type="text"],input[type="search"]');
+      assistantMarketQueries.get(event.target).delete(input?.value.trim());
+    }
+  }, true);
   async function triggerNativeTownSearch(rawName, visibleOnly = false) {
     const baseName = clean(rawName).replace(/（.*?）|\(.*?\)/g, '').replace(/^\+\s*\d+\s*/, '').replace(/\s*\[\d+\]\s*$/, '').trim();
     if (!baseName) return;
     const epoch = typeof refineIdentityEpoch === 'number' ? refineIdentityEpoch : 0;
-    const stale = () => document.hidden || (typeof refineIdentityEpoch === 'number' && refineIdentityEpoch !== epoch);
-    if (mktView) { mktView = false; syncMktMount(); await sleep(50); }
+    const sequence = ++marketLookupSequence;
+    const stale = () => sequence !== marketLookupSequence || document.hidden || (typeof refineIdentityEpoch === 'number' && refineIdentityEpoch !== epoch);
     if (stale()) return;
 
     const target = findTownSearchUI(visibleOnly);
@@ -85,7 +94,12 @@
         if (stale() || !target.button.isConnected || !target.input.isConnected) return;
         if (!target.button.disabled) {
           target.input.scrollIntoView({ block: 'nearest' });
-          target.button.click();
+          let names = assistantMarketQueries.get(target.form);
+          if (!names) assistantMarketQueries.set(target.form, names = new Set());
+          names.add(baseName);
+          submittingLookup = true;
+          try { target.button.click(); } finally { submittingLookup = false; }
+          if (mktView && mktPanel.isConnected) target.form.after(returnToCatalog);
           return;
         }
       }
