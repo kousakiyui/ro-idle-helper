@@ -11,7 +11,7 @@ const rows=inventory.map(st=>{
 const server = structuredClone(s);
 const calls=[];
 Object.assign(w,{state:{quickEquip:true,activeCharId:1,activeCharName:'測試'},refineIdentityEpoch:1,
-  PACK_ITEMS_MAP:new Map([[1,{category:'equipment'}],[2,{category:'equipment'}],[3,{category:'material'}]]),
+  snapshotCharacterId:s=>s.character.id,PACK_ITEMS_MAP:new Map([[1,{category:'equipment'}],[2,{category:'equipment'}],[3,{category:'material'}]]),
   getReactFiber:row=>({key:row.dataset.uid}),readBackpackContext:()=>({s,rows}),element:(tag,text)=>Object.assign(d.createElement(tag),{textContent:text}),
   readFiberForUi:f=>f(),partyApiJson:async()=>({characterId:1,commandRevision:1,snapshot:structuredClone(server)}),
   partyCommand:async(_,cmd)=>{calls.push(cmd);if(cmd.type==='unequip') delete server.equipment[cmd.slot]; else server.equipment.armor=cmd.uid;

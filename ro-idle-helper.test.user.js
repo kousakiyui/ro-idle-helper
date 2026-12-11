@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.6.5.5
+// @version      3.6.5.6
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -3405,7 +3405,10 @@
 
     // 道具列來自同一份原生背包快照。只讀取清單祖先的已提交 Hook，
     // 避免從其他浮動面板或未提交的 React 更新取得另一個角色。
-    let s;
+    const matchesInventory = snap => snap?.character && Array.isArray(snap.inventory) &&
+      typeof snap.mapId === 'string' && props.items.every(({st}) => snap.inventory.includes(st));
+    const owner = getCommittedProps(list, p => matchesInventory(p.s) || matchesInventory(p.snap));
+    let s = [owner?.s, owner?.snap].find(matchesInventory);
     for (let depth = 0; !s && fiber && depth < 40; depth++, fiber = fiber.return) {
       if (typeof fiber.type !== 'function') continue;
       for (let hook = fiber.memoizedState, count = 0; hook && count < 100; hook = hook.next, count++) {
@@ -3425,7 +3428,7 @@
       const entry = entries.get(uid);
       if (!entry || !visible(row)) continue;
       const name = clean(entry.def?.name || row.textContent).replace(/^\+\d+\s*/, '');
-      rows.push({ uid, row, button: row, st: entry.st, name, ...classifyItem(entry.st.itemId, name) });
+      rows.push({ uid, row, button: row, st: entry.st, def:entry.def, name, ...classifyItem(entry.st.itemId, name) });
     }
     const val = { host, anchor, table: list, detail, modern: true, s, rows };
     bagMemo = { tree, table: list, val };
@@ -5799,7 +5802,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.5 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.6 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -8841,11 +8844,11 @@
     panel.append(summary, body);
     field.querySelector(':scope > legend').after(panel);
   }
-  let equipEngine, equipLoading = false, equipBusy = false;
+  let equipEngine, equipLoading = false, equipRetryAt = 0, equipBusy = false;
   const equipSelector = '[data-roi-equip]';
   let confirmedEquip = null;
   function effectiveEquipment(native) {
-    if (!confirmedEquip || confirmedEquip.actor !== state.activeCharId || confirmedEquip.epoch !== refineIdentityEpoch) {
+    if (!confirmedEquip || (state.activeCharId && confirmedEquip.actor !== state.activeCharId) || confirmedEquip.epoch !== refineIdentityEpoch) {
       confirmedEquip = null;
       return native;
     }
@@ -8858,12 +8861,22 @@
     if (!confirmedEquip.slots.size) confirmedEquip = null;
     return equipment;
   }
-  function equipPlans(s, uid) {
+  function equipPlans(s, uid, rowDef) {
     if (!s?.equipment || s.activity === 'dead' || !Array.isArray(s.inventory)) return [];
     const stack = s.inventory.find(it => it.uid === uid);
-    if (!stack || stack.broken || stack.unidentified || PACK_ITEMS_MAP?.get(stack.itemId)?.category !== 'equipment') return [];
+    if (!stack || stack.broken || stack.unidentified) return [];
+    const def = rowDef || PACK_ITEMS_MAP?.get(stack.itemId);
     const worn = Object.keys(s.equipment).find(slot => s.equipment[slot] === uid);
     if (worn) return [{cmd:{type:'unequip',slot:worn},slot:worn,replaced:[]}];
+    if (def?.category !== 'equipment') return [];
+    if (!equipEngine) {
+      // 使用道具列本身的職業、等級與部位資料；複合換裝交由原生規則。
+      const slot = def.slots?.[0];
+      if (!['armor','garment','shoes'].includes(slot) || def.slots.length !== 1 ||
+          !Number.isFinite(s.character.baseLv) || !Number.isFinite(def.equipLevel) ||
+          s.character.baseLv < def.equipLevel || !(def.jobs === 'all' || Array.isArray(def.jobs) && def.jobs.includes(s.character.job))) return [];
+      return [{cmd:{type:'equip',uid},slot,replaced:s.equipment[slot] ? [s.equipment[slot]] : []}];
+    }
     const plans = [];
     for (const hand of [undefined, 'left']) {
       const result = equipEngine.ga(s.character,s.inventory,{...s.equipment},uid,hand);
@@ -8878,33 +8891,37 @@
   function refreshEquipButtons() {
     const active = new Set();
     const bag = state.quickEquip && !document.hidden && document.querySelector('input[aria-label="搜尋物品"]') && readBackpackContext();
-    if (bag && !equipEngine && !equipLoading) {
+    if (bag && (!equipEngine || !PACK_ITEMS_MAP) && !equipLoading && Date.now() >= equipRetryAt) {
       // 只載入已核對匯出介面的原生模組；改版時停用，避免誤判。
       const link = document.querySelector('link[rel="modulepreload"][href="/assets/pet-CIHikMQy.js"]');
       if (link) {
         equipLoading = true;
-        Promise.all([import(link.href),loadLootPack()]).then(([module]) => {
+        equipRetryAt = Date.now() + 5000;
+        Promise.allSettled([import(link.href),Promise.resolve().then(loadLootPack)]).then(([result]) => {
+          const module = result.value || {};
           if (typeof module.ga === 'function' && module.ma) equipEngine = module;
           readFiberForUi(refreshEquipButtons);
-        }).catch(error => log('equip','無法載入裝備規則',error.message));
+        }).finally(() => { equipLoading = false; });
       }
     }
-    if (bag && equipEngine && state.activeCharId && bag.s.character.name === state.activeCharName) {
+    const bagActor = bag && (snapshotCharacterId(bag.s) ||
+      (bag.s.character.name === state.activeCharName && state.activeCharId));
+    if (bag && bagActor && (!state.activeCharId || state.activeCharId === bagActor)) {
       const snapshot = {...bag.s, equipment:effectiveEquipment(bag.s.equipment || {})};
-      for (const {uid,row,st} of bag.rows) {
+      for (const {uid,row,st,def} of bag.rows) {
         if (!st) continue;
-        const plans = equipPlans(snapshot,uid);
+        const plans = equipPlans(snapshot,uid,def);
         if (!plans.length) continue;
         const host = bag.modern ? row : row.cells[0];
         if (!host) continue;
-        const signature = JSON.stringify([refineIdentityEpoch,uid,plans]);
+        const signature = JSON.stringify([refineIdentityEpoch,bagActor,uid,plans]);
         let bar = host.querySelector(':scope > [data-roi-equip]');
         if (bar?.dataset.roiEquip !== signature) {
           bar?.remove();
           bar = document.createElement('span');
           bar.dataset.roiEquip = signature;
-          const epoch = refineIdentityEpoch, actor = state.activeCharId;
-          const isCurrent = () => bar.isConnected && state.quickEquip && !document.hidden && epoch === refineIdentityEpoch && actor === state.activeCharId &&
+          const epoch = refineIdentityEpoch, actor = bagActor;
+          const isCurrent = () => bar.isConnected && state.quickEquip && !document.hidden && epoch === refineIdentityEpoch && (!state.activeCharId || actor === state.activeCharId) &&
             String(getReactFiber(row)?.key) === String(uid);
           const add = (label,fn) => {
             const b = element('span',label);
@@ -8921,10 +8938,10 @@
             try {
               const read = () => partyApiJson('/api/characters/'+actor+'?deferCatchup=1');
               const remember = view => {
-                if (epoch !== refineIdentityEpoch || actor !== state.activeCharId || +view?.characterId !== actor ||
+                if (epoch !== refineIdentityEpoch || (state.activeCharId && actor !== state.activeCharId) || +view?.characterId !== actor ||
                     !view.snapshot?.equipment || !Array.isArray(view.snapshot.inventory)) return false;
                 const native = readFiberForUi(() => readBackpackContext(true))?.s;
-                if (!native?.equipment || native.character.name !== state.activeCharName) return false;
+                if (!native?.equipment || native.character.name !== bag.s.character.name) return false;
                 const slots = new Map();
                 const after = view.snapshot.equipment;
                 for (const slot of new Set([...Object.keys(native.equipment),...Object.keys(after)])) {
@@ -8936,14 +8953,14 @@
               const current = await read();
               if (!isCurrent() || !remember(current) || !Number.isSafeInteger(current.commandRevision) ||
                   current.snapshot.inventory.find(it=>it.uid===uid)?.itemId !== st.itemId ||
-                  !equipPlans(current.snapshot,uid).some(p=>JSON.stringify(p)===JSON.stringify(plan))) return;
+                  !equipPlans(current.snapshot,uid,def).some(p=>JSON.stringify(p)===JSON.stringify(plan))) return;
               let revision = current.commandRevision;
               if (plan.clear) {
                 const removed = await partyCommand(actor,{type:'unequip',slot:plan.clear},revision);
                 const view = removed.view;
                 remember(view);
                 if (!isCurrent() || +view?.characterId !== actor || !Number.isSafeInteger(view.commandRevision) ||
-                    !equipPlans(view.snapshot,uid).some(p=>p.slot===plan.slot && !p.replaced.length)) throw Error('請核對已卸下的飾品與空位');
+                    !equipPlans(view.snapshot,uid,def).some(p=>p.slot===plan.slot && !p.replaced.length)) throw Error('請核對已卸下的飾品與空位');
                 revision = view.commandRevision;
               }
               const result = await partyCommand(actor,plan.cmd,revision);
@@ -8960,7 +8977,7 @@
             if (plans.length === 1 && !p.replaced.some(id=>id !== snapshot.equipment[p.slot])) { void execute(p); return; }
             for (const choice of plans) {
               const names = choice.replaced.map(id=>PACK_ITEMS_MAP.get(bag.s.inventory.find(it=>it.uid===id)?.itemId)?.name || '#'+id);
-              add((equipEngine.ma[choice.slot] || choice.slot)+(names.length?'・換下 '+names.join('、'): '・空位'),()=>void execute(choice));
+              add((equipEngine?.ma[choice.slot] || choice.slot)+(names.length?'・換下 '+names.join('、'): '・空位'),()=>void execute(choice));
             }
           });
           host.prepend(bar);

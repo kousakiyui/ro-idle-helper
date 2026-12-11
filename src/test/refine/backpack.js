@@ -25,7 +25,10 @@
 
     // 道具列來自同一份原生背包快照。只讀取清單祖先的已提交 Hook，
     // 避免從其他浮動面板或未提交的 React 更新取得另一個角色。
-    let s;
+    const matchesInventory = snap => snap?.character && Array.isArray(snap.inventory) &&
+      typeof snap.mapId === 'string' && props.items.every(({st}) => snap.inventory.includes(st));
+    const owner = getCommittedProps(list, p => matchesInventory(p.s) || matchesInventory(p.snap));
+    let s = [owner?.s, owner?.snap].find(matchesInventory);
     for (let depth = 0; !s && fiber && depth < 40; depth++, fiber = fiber.return) {
       if (typeof fiber.type !== 'function') continue;
       for (let hook = fiber.memoizedState, count = 0; hook && count < 100; hook = hook.next, count++) {
@@ -45,7 +48,7 @@
       const entry = entries.get(uid);
       if (!entry || !visible(row)) continue;
       const name = clean(entry.def?.name || row.textContent).replace(/^\+\d+\s*/, '');
-      rows.push({ uid, row, button: row, st: entry.st, name, ...classifyItem(entry.st.itemId, name) });
+      rows.push({ uid, row, button: row, st: entry.st, def:entry.def, name, ...classifyItem(entry.st.itemId, name) });
     }
     const val = { host, anchor, table: list, detail, modern: true, s, rows };
     bagMemo = { tree, table: list, val };
