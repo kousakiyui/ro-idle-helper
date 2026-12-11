@@ -402,7 +402,8 @@
     document.addEventListener('visibilitychange', halt);
     if (typeof window !== 'undefined') window.addEventListener('pagehide', leave);
     let view, sentAt = -Infinity, lastDirect = false;
-    const reservedWeapons = new Map();
+    const survivingSpecs = new Map(), survivorsPerSpec = new Map();
+    const isLastSurvivor = uid => survivorsPerSpec.get(survivingSpecs.get(uid)) === 1;
     const minCommandGapMs = 350;
     const check = () => {
       if (!actor || session.stop || session.pageLeft || (!session.background && (document.hidden || !foregroundHost.isConnected)) ||
@@ -433,10 +434,12 @@
       // 首發指令、背景分頁、未取得直接快照或休眠逾時時重讀權威狀態；前景連續敲裝可沿用剛回傳的快照以減少請求數並避免觸發限流。
       const needPreflightRead = sentAt === -Infinity || !lastDirect || document.hidden || sleptMs > 1200;
       const ready = needPreflightRead ? await read() : view.snapshot;
-      for (const [uid, spec] of reservedWeapons) {
-        const kept = ready.inventory.find(item => item.uid === uid);
-        if (!kept || refineSpecKey(kept) !== spec || cmd.uid === uid) throw Error('保留武器已變動，請重新確認');
+      if (survivingSpecs.size && needPreflightRead) {
+        const intact = ready.inventory.filter(item => survivingSpecs.has(item.uid) && !item.broken &&
+          refineSpecKey(item) === survivingSpecs.get(item.uid));
+        if (intact.length !== survivingSpecs.size) throw Error('本輪武器數量或規格已變動，請重新確認');
       }
+      if (cmd.skill && isLastSurvivor(cmd.uid)) throw Error('同規格僅剩最後 1 件，已保留');
       if (cmd.type === 'storageWithdraw') {
         if (ready.weight > beforeWait.weight || ready.inventory.length > beforeWait.inventory.length) {
           throw Error('領倉前背包容量已變動，請重新計算本批');
@@ -632,22 +635,18 @@
         }
       }
       const selected = new Set(opts.uids);
-      let reserveNote = '';
       if (opts.keepOne) {
-        const best = new Map();
-        const candidates = s.inventory.filter(item => selected.has(item.uid));
-        if (candidates.length !== selected.size) throw Error('選取武器已變動，請重新確認');
-        for (const item of candidates) {
-          const spec = refineSpecKey(item), previous = best.get(spec);
-          if (!previous || (item.refine || 0) > (previous.refine || 0)) best.set(spec, item);
+        for (const item of s.inventory) {
+          if (!selected.has(item.uid) || item.broken) continue;
+          const spec = refineSpecKey(item);
+          survivingSpecs.set(item.uid, spec);
+          survivorsPerSpec.set(spec, (survivorsPerSpec.get(spec) || 0) + 1);
         }
-        for (const [spec, item] of best) reservedWeapons.set(item.uid, spec);
-        reserveNote = '保留 ' + [...best.values()].map(item =>
-          `+${item.refine || 0} ${refinePack.items.get(item.itemId)?.name || '#' + item.itemId}（${refineSpecLabel(item, refinePack)}）`
-        ).join('、') + '。';
+        if (survivingSpecs.size !== selected.size) throw Error('選取武器已變動，請重新確認');
       }
-      const queue = [...selected].filter(uid => !reservedWeapons.has(uid) && (opts.singleUid == null || opts.singleUid === uid));
-      if (!queue.length) { status('已完成 · ' + reserveNote + '本次沒有要敲的武器'); return; }
+      const queue = [...selected].filter(uid => !isLastSurvivor(uid) && (opts.singleUid == null || opts.singleUid === uid));
+      if (!queue.length) { status('已完成 · 同規格僅剩最後 1 件，已保留'); return; }
+      const reserveNote = opts.keepOne ? '同規格武器一起精練，剩最後 1 件時停手。' : '';
       const smithDesc = opts.repeat
         ? `神工匠平均輪流精煉 ${queue.length} 件武器衝到 +${opts.target}`
         : `神工匠精煉 ${queue.length} 件武器（各 +1 次即停）`;
@@ -710,13 +709,25 @@
         } else {
           if (outcome === 'unknown') throw Error('精煉結果不明 · 未能確認指令回應、目標 UID 與材料消耗，已停止且不重送');
           finished.add(uid);
-          if (outcome === 'broken') totals.broken++;
+          if (outcome === 'broken') {
+            totals.broken++;
+            if (opts.keepOne) {
+              const spec = survivingSpecs.get(uid);
+              survivingSpecs.delete(uid);
+              survivorsPerSpec.set(spec, survivorsPerSpec.get(spec) - 1);
+              // 已達標或本輪已敲過且仍在背包的武器，也算倖存件。
+              for (let i = queue.length - 1; i >= 0; i--) {
+                if (isLastSurvivor(queue[i])) queue.splice(i, 1);
+              }
+            }
+          }
           if (!opts.keepGoing) throw Error('武器精煉失敗');
         }
         status('已處理 ' + (++count) + ' 次 · 成功 '+totals.success+'、損壞 '+totals.broken);
         check();
       }
-      status('已完成 · 所選武器已處理完畢 · '+summaryText());
+      const lastCount = [...survivorsPerSpec.values()].filter(count => count === 1).length;
+      status('已完成 · ' + (lastCount ? '保留最後武器 ' + lastCount + ' 件' : '所選武器已處理完畢') + ' · ' + summaryText());
     } catch (error) {
       session.stop = true;
       status('已停止 · '+error.message+' · '+summaryText());

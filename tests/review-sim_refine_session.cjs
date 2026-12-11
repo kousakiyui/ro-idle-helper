@@ -116,34 +116,57 @@ async function partialContinuation(){
   await skill({outcome:'missingDirect',background:true});
   await native('same');await native('one');await native('same',true);
   await partialContinuation();
-  // 同規格保留最高精煉。補料只計入實際要敲的武器，損壞後也不改敲保留件。
+  // 五把先各升一階；下一輪連爆四把，留下第五把在 +1。另組單件與未選同款均不參與。
   {
     const f=fixture(), c=f.context, inv=f.s.inventory;
     inv.splice(0,1);
-    inv.find(item=>item.uid===11).refine=1;
-    inv.push({uid:12,itemId:10,qty:1,refine:0,cards:[4001]});
-    c.partyApiJson=async path=>path==='/api/storage'?{storage:{fees:{town:0},items:[{sid:9,itemId:1,qty:10}]}}:f.view();
+    for (const uid of [12,13,14,15]) inv.push({uid,itemId:10,qty:1,refine:0});
+    inv.push({uid:16,itemId:10,qty:1,refine:0,cards:[4001]});
+    c.partyApiJson=async path=>path==='/api/storage'?{storage:{fees:{town:0},items:[{sid:9,itemId:1,qty:20}]}}:f.view();
     c.partyCommand=async(_,cmd)=>{
       f.sent.push(cmd);
       if(cmd.type==='storageWithdraw'){
-        assert.equal(cmd.items[0].qty,2);
-        inv.push({uid:1,itemId:1,qty:2});
+        assert.equal(cmd.items[0].qty,10);
+        inv.push({uid:1,itemId:1,qty:cmd.items[0].qty});
       }else{
-        assert.equal(cmd.uid,10);
-        inv.splice(inv.findIndex(i=>i.uid===10),1);
+        const item=inv.find(i=>i.uid===cmd.uid);
+        if (item.refine===0) item.refine++;
+        else inv.splice(inv.indexOf(item),1);
         inv.find(i=>i.itemId===1).qty--;
       }
       return {view:f.view()};
     };
     const opts={skill:true,keepOne:true,repeat:true,restock:true,keepGoing:true,target:2};
-    await c.supplyRun({s:f.s,host:f.host},{...opts,uids:[10,11,12],singleUid:11},()=>{});
-    assert.equal(f.sent.length,0);
-    await c.supplyRun({s:f.s,host:f.host},{...opts,uids:[10,11,12]},()=>{});
-    assert.deepEqual(f.sent.map(cmd=>cmd.type),['storageWithdraw','refine']);
-    await c.supplyRun({s:f.s,host:f.host},{...opts,uids:[11]},()=>{});
-    assert.equal(f.sent.length,2);
-    assert.equal(inv.find(i=>i.uid===11).refine,1);
-    assert.ok(inv.some(i=>i.uid===12));
+    await c.supplyRun({s:f.s,host:f.host},{...opts,uids:[10,11,12,13,14,16]},m=>f.messages.push(m));
+    assert.deepEqual(f.sent.filter(x=>x.type==='refine').map(x=>x.uid),[10,11,12,13,14,10,11,12,13]);
+    assert.equal(inv.find(i=>i.uid===14).refine,1);
+    assert.equal(inv.find(i=>i.uid===16).refine,0);
+    assert.match(f.messages.at(-1),/成功 5、損壞 4/);
+    const sent=f.sent.length;
+    await c.supplyRun({s:f.s,host:f.host},{...opts,uids:[14]},()=>{});
+    assert.equal(f.sent.length,sent);
+  }
+  // 單件指名不會因為它是最高精煉就被排除；另一把已達標仍算存活。
+  for (const singleUid of [10,null]) {
+    const f=fixture(), c=f.context;
+    f.s.inventory.find(x=>x.uid===10).refine=1;
+    c.partyCommand=async(_,cmd)=>{
+      f.sent.push(cmd.uid);
+      f.s.inventory.find(x=>x.uid===cmd.uid).refine++;
+      f.s.inventory[0].qty--;
+      return {view:f.view()};
+    };
+    await c.supplyRun({s:f.s,host:f.host},{skill:true,keepOne:true,repeat:true,keepGoing:true,
+      target:2,uids:[10,11],singleUid},()=>{});
+    assert.deepEqual(f.sent,singleUid?[10]:[11,10,11]);
+  }
+  // 送出前另一把被移出背包：不得敲最後一把，也不重送。
+  {
+    const f=fixture(),c=f.context;
+    c.sleep=async()=>{f.s.inventory=f.s.inventory.filter(x=>x.uid!==11);};
+    c.partyCommand=async()=>{throw Error('不應送出精煉');};
+    await assert.rejects(c.supplyRun({s:f.s,host:f.host},
+      {skill:true,keepOne:true,repeat:true,keepGoing:true,target:2,uids:[10,11]},()=>{}),/數量或規格已變動/);
   }
   // 神工匠平均輪流衝目標：先拉齊最低精煉等級再輪流升至目標，不會各敲一次就停
   {
