@@ -29,7 +29,12 @@ Object.assign(w,{unsafeWindow:w,AbortController,AbortSignal,MutationObserver:cla
 const code=fs.readFileSync(process.argv[2],'utf8');
 w.eval(code.replace(/\}\)\(\);\s*$/, `window.marketTest={syncMktMount,scanMarket,stopMarketScan,get retry(){return scanRetryAt}};})();`));
 const nativeTimer=w.setTimeout.bind(w);
-w.setTimeout=(f,ms,...args)=>nativeTimer(f,ms===250?0:ms,...args);
+let nextRound=null, hidden=false;
+Object.defineProperty(d,'hidden',{get:()=>hidden});
+w.setTimeout=(f,ms,...args)=>{
+  if(ms===15000) nextRound=f;
+  return nativeTimer(f,ms,...args);
+};
 (async()=>{
   const test=w.marketTest;
   test.syncMktMount();
@@ -46,6 +51,13 @@ w.setTimeout=(f,ms,...args)=>nativeTimer(f,ms===250?0:ms,...args);
   assert.equal(d.querySelectorAll('.roi-mkt-row').length,120);
   d.querySelector('#roi-mkt-status button:last-child').click();
   assert.equal(d.querySelectorAll('.roi-mkt-row').length,1);
+  assert.equal(typeof nextRound,'function');
+  hidden=true;d.dispatchEvent(new w.Event('visibilitychange'));
+  const before=calls.length;
+  nextRound();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls.length,before);
+  hidden=false;d.dispatchEvent(new w.Event('visibilitychange'));
   turn++;
   test.stopMarketScan();await test.scanMarket();
   assert.match(d.querySelector("#roi-mkt-scan-status").textContent,/下架 120、改價 1/);

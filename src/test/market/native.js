@@ -97,9 +97,8 @@
           let names = assistantMarketQueries.get(target.form);
           if (!names) assistantMarketQueries.set(target.form, names = new Set());
           names.add(baseName);
-          wantedQuoteSpec = specKey;
           submittingLookup = true;
-          try { target.button.click(); } finally { submittingLookup = false; wantedQuoteSpec = null; }
+          try { target.button.click(); } finally { submittingLookup = false; }
           if (mktView && mktPanel.isConnected) target.form.after(returnToCatalog);
           return;
         }

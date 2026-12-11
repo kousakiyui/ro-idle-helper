@@ -24,7 +24,7 @@
       #roi-mkt-tabs [aria-pressed="true"] { background:var(--roi-selected); border-color:var(--roi-frame); color:var(--roi-title-text); font-weight:700; }
       fieldset[data-roi-vending-search] { order:-2;grid-column:1 / -1; }
       [data-roi-market-browser] { order:-1; }
-      [data-roi-offer-only] > table.xp-table { display:none; }
+      [data-roi-search-buy] > input[type=number], [data-roi-search-buy] > button:not([data-roi-buy]) { display:none !important; }
       .roi-market-help { margin:4px 0 10px;color:var(--roi-muted);font-size:12px; }
       .roi-market-tools { display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px; }
       #roi-mkt-q { flex:1 1 13em;min-width:0; }
@@ -511,111 +511,173 @@
     return null;
   }
 
-  let quoteRequest = null, wantedQuoteSpec = null, purchasePending = false;
-  const quoteBox = element('div',null,'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0');
-  quoteBox.className = 'roi-status';
-  function clearMarketQuote() {
-    quoteRequest?.field.removeAttribute('data-roi-offer-only');
-    quoteRequest = null;
-    quoteBox.remove();
-  }
-  document.addEventListener('submit', e => {
-    const ui = findTownSearchUI();
-    if (!ui || ui.form !== e.target) return;
-    clearMarketQuote();
-    if (!state.marketQuickBuy || !state.marketCategories || !ui.input.value.trim()) return;
-    const field = ui.form.closest('fieldset');
-    quoteRequest = {field, name:ui.input.value.trim(), spec:submittingLookup ? wantedQuoteSpec : null,
-      baseline:nativeMarketResult(field), epoch:refineIdentityEpoch, actor:state.activeCharId};
-  },true);
+  const advancedSearchPages = new WeakSet();
+  const submittedListings = new WeakMap();
+  const searchRowOffers = new WeakMap();
+  let enhancedSearchField = null, purchasePending = false;
+  const nativePurchaseControls = new Map();
+  const purchaseNotice = element('div');
+  purchaseNotice.setAttribute('role','status');
 
-  function lowestExactOffer(page, query, spec, actor, city) {
-    if (!Array.isArray(page?.shops) || (page.truncated && (!spec || page.params?.order !== 'asc' || !Number.isSafeInteger(page.total)))) return null;
-    let best = null, firstSpec = null;
-    for (const shop of page.shops) {
-      if (!positiveId(shop.vendorId) || !shop.mapId || Number(shop.vendorId) === Number(actor)) continue;
-      for (const item of shop.items || []) {
-        if (clean(item.name) !== query || !positiveId(item.cartUid) || !positiveId(item.itemId) ||
-            !Number.isSafeInteger(item.qty) || item.qty < 1 || !Number.isSafeInteger(item.price) || item.price < 1) continue;
-        const key = item.itemId + '|' + marketSpec(item);
-        if (spec && key !== spec) continue;
-        if (!spec && firstSpec && key !== firstSpec) return null;
-        firstSpec = key;
-        if (!best || item.price < best.item.price ||
-            (item.price === best.item.price && shop.mapId === city && best.shop.mapId !== city)) best = {shop,item,key};
+  function restoreSearchControls() {
+    for (const [cell, control] of nativePurchaseControls) {
+      cell.removeAttribute('data-roi-search-buy');
+      control.remove();
+    }
+    nativePurchaseControls.clear();
+    purchaseNotice.remove();
+    enhancedSearchField = null;
+  }
+
+  function rowOfferKey(row) {
+    let fiber = getReactFiber(row), root = fiber;
+    while (root?.return) root = root.return;
+    if (!root?.stateNode?.current) return null;
+    if (root.stateNode.current !== root) fiber = fiber?.alternate;
+    if (fiber?.stateNode !== row) return null;
+    for (; fiber; fiber = fiber.return) {
+      if (/^\d+:\d+$/.test(String(fiber.key))) return String(fiber.key);
+    }
+    return null;
+  }
+
+  function snapshotOffers(result) {
+    let offers = searchRowOffers.get(result);
+    if (offers) return offers;
+    offers = new Map();
+    for (const shop of result.shops) for (const item of shop.items || []) {
+      const key = shop.vendorId + ':' + item.cartUid;
+      if (!offers.has(key)) offers.set(key,{shop,item});
+    }
+    searchRowOffers.set(result,offers);
+    return offers;
+  }
+
+  function listingSlots(item) {
+    const def = PACK_ITEMS_MAP?.get(item.itemId);
+    return [item.slots,item.cardSlots,def?.cardSlots,SLOTS_MAP.get(item.itemId)].find(Number.isSafeInteger);
+  }
+
+  function describeListing(item) {
+    const def = PACK_ITEMS_MAP?.get(item.itemId);
+    const types = {equipment:'裝備',etc:'雜物',material:'材料',consumable:'消耗品',card:'卡片',ammo:'彈藥'};
+    const category = types[def?.category] || def?.category || '類別未確認';
+    const cards = (item.cards || []).filter(Boolean).map(id=>PACK_ITEMS_MAP?.get(id)?.name || ITEM_NAME_CACHE.get(id) || '#'+id);
+    const slots = listingSlots(item);
+    return [item.name+'（'+category+'，ID '+item.itemId+'）',
+      '精煉 +'+(item.refine || 0),slots == null ? '洞數未提供' : slots+' 洞',
+      cards.length ? '插卡：'+cards.join('、') : '無插卡',
+      item.forged ? '鍛造' : '',item.unidentified ? '未鑑定' : '',item.broken ? '損壞' : ''].filter(Boolean).join(' ｜ ');
+  }
+
+  function syncSearchPurchases(field,result) {
+    if (enhancedSearchField !== field || (!state.marketQuickBuy && nativePurchaseControls.size)) restoreSearchControls();
+    if (!field || !result || document.hidden) return;
+    enhancedSearchField = field;
+    if (result.truncated && result.next > 0 && result.next < result.maxDepth &&
+        !advancedSearchPages.has(result) && !purchasePending && Date.now() >= Math.max(scanRetryAt,marketReadAfter)) {
+      const more = [...field.children].find(el=>el.tagName==='BUTTON' && /^載入更多/.test(clean(el.textContent)));
+      const form = field.querySelector('form');
+      if (more && !more.disabled && !form?.querySelector('button')?.disabled &&
+          form?.querySelector('input')?.value.trim() === result.params.q.trim()) {
+        advancedSearchPages.add(result);
+        more.click();
       }
     }
-    return best;
+    if (!state.marketQuickBuy) return;
+    const offers = snapshotOffers(result);
+    for (const [cell,button] of nativePurchaseControls) {
+      if (field.contains(cell) && button.isConnected && offers.has(rowOfferKey(cell.parentElement)) && cell.querySelector('input[type=number]')) continue;
+      cell.removeAttribute('data-roi-search-buy'); button.remove(); nativePurchaseControls.delete(cell);
+    }
+    for (const input of field.querySelectorAll(':scope > table input[type=number]')) {
+      const cell = input.closest('td'), row = cell?.parentElement;
+      if (!row || nativePurchaseControls.has(cell) || !offers.has(rowOfferKey(row))) continue;
+      const native = [...cell.children].find(el=>el.tagName==='BUTTON' && clean(el.textContent)==='購買');
+      if (!native) continue;
+      const button = element('button','購買');
+      button.type = 'button'; button.className = native.className; button.dataset.roiBuy = '';
+      button.onclick = () => void buySelectedListing(field,cell,button);
+      cell.setAttribute('data-roi-search-buy',''); cell.append(button); nativePurchaseControls.set(cell,button);
+    }
   }
 
-  function syncMarketQuote(field,result) {
-    const req = quoteRequest;
-    if (!req) return;
-    if (document.hidden || !state.marketQuickBuy || req.field !== field || req.epoch !== refineIdentityEpoch ||
-        req.actor !== state.activeCharId) { clearMarketQuote(); return; }
-    if (!result || result === req.baseline || result === req.displayed) return;
-    req.displayed = result;
-    field.removeAttribute('data-roi-offer-only');
-    quoteBox.remove();
-    if (result.params.q.trim() !== req.name || result.params.kind || result.params.part || result.params.refine) return;
-    const context = () => getCommittedProps(field,p=>p.snap?.mapId && positiveId(p.selfId) && typeof p.onBuy === 'function');
-    const p = context();
-    if (!p || (req.actor && Number(p.selfId) !== req.actor)) return;
-    const offer = lowestExactOffer(result,req.name,req.spec,p.selfId,p.snap.mapId);
-    if (!offer) return;
-    const {item,shop,key} = offer;
-    const town = TOWN_NAMES[shop.mapId] || shop.mapId;
-    const price = item.price.toLocaleString();
-    const details = [
-      item.slots ? '[' + item.slots + ']' : '',
-      ...(item.cards || []).filter(Boolean).map(id=>ITEM_NAME_CACHE.get(id) || '卡片#'+id),
-      item.forged ? '鍛造' : '', item.unidentified ? '未鑑定' : '', item.broken ? '損壞' : ''
-    ].filter(Boolean).join(' ');
-    const text = element('strong', '同規格最低：' + (item.refine ? '+'+item.refine+' ' : '') + item.name + (details ? ' '+details : '') + ' · ' + price + ' Z／件 · ' + town + ' ' + (shop.vendorName || ''));
-    const showOffers = element('button','查看所有掛牌');
-    showOffers.type = 'button'; showOffers.className = 'xp-btn small';
-    showOffers.onclick = () => { field.removeAttribute('data-roi-offer-only'); showOffers.remove(); };
-    field.setAttribute('data-roi-offer-only','');
-    quoteBox.replaceChildren(text,showOffers);
-    field.querySelector('form')?.after(quoteBox);
-    if (shop.mapId !== p.snap.mapId) { quoteBox.append(element('span','請至'+town+'購買')); return; }
-    const qty = document.createElement('input');
-    qty.type = 'number'; qty.min = '1'; qty.max = String(item.qty); qty.value = '1';
-    qty.setAttribute('aria-label','最低價購買數量');
-    qty.style.width = '5em';
-    if (item.qty > 1) quoteBox.append(qty);
-    const buy = element('button'); buy.type = 'button'; buy.className = 'xp-btn small';
-    let displayedQty;
-    const update = () => {
-      const n = qty.valueAsNumber;
-      displayedQty = n;
-      buy.disabled = !Number.isSafeInteger(n) || n < 1 || n > item.qty || !Number.isSafeInteger(n * item.price);
-      buy.textContent = buy.disabled ? '請確認數量' : '確認購買 · '+(n * item.price).toLocaleString()+' Z';
-    };
-    qty.oninput = update;
-    update(); quoteBox.append(buy);
-    buy.onclick = async () => {
-      if (purchasePending || buy.disabled || req !== quoteRequest) return;
-      const n = qty.valueAsNumber;
-      if (n !== displayedQty) { update(); return; }
-      if (!Number.isSafeInteger(n) || n < 1 || n > item.qty) return;
-      purchasePending = true; buy.disabled = qty.disabled = true;
-      buy.textContent = '核對最新掛牌…';
-      try {
-        const page = await readMarketPage({q:req.name}, new AbortController().signal);
-        if (document.hidden || !field.isConnected || !buy.isConnected || req !== quoteRequest ||
-            req.epoch !== refineIdentityEpoch || req.actor !== state.activeCharId || !state.marketQuickBuy) return;
-        const live = context();
-        if (!live || live.selfId !== p.selfId || live.snap.mapId !== shop.mapId) throw Error('角色或城鎮已變更');
-        const now = lowestExactOffer({...page,params:{order:'asc'}},req.name,key,live.selfId,live.snap.mapId);
-        if (!now || now.item.price !== item.price || now.shop.vendorId !== shop.vendorId ||
-            now.shop.mapId !== shop.mapId || now.item.cartUid !== item.cartUid || now.item.qty < n) throw Error('最低掛牌或庫存已變更，請重新查詢');
-        await live.onBuy(shop.vendorId,[{cartUid:item.cartUid,qty:n,price:item.price}]);
-        if (req === quoteRequest && buy.isConnected) buy.textContent = '請查看遊戲購買結果';
-      } catch (error) {
-        if (buy.isConnected) { field.removeAttribute('data-roi-offer-only'); buy.textContent = error.message; }
-      } finally { purchasePending = false; }
-    };
+  async function buySelectedListing(field,cell,button) {
+    if (purchasePending || !state.marketQuickBuy || document.hidden) return;
+    const result = nativeMarketResult(field), row = cell.parentElement, key = rowOfferKey(row);
+    if (submittedListings.get(result)?.has(key)) return;
+    const offer = result && snapshotOffers(result).get(key);
+    const context = () => getCommittedProps(field,p=>p.snap?.mapId && positiveId(p.selfId) && typeof p.onBuy==='function');
+    const actor = context();
+    if (!offer || !actor || actor.snap.mapId !== offer.shop.mapId || Number(actor.selfId)===Number(offer.shop.vendorId)) return;
+    const {item,shop} = offer;
+    if (!positiveId(item.itemId) || !positiveId(item.cartUid) || !Number.isSafeInteger(item.qty) || item.qty<1 || !Number.isSafeInteger(item.price) || item.price<1) return;
+    const signature = marketSpec(item), epoch = refineIdentityEpoch;
+    const description = describeListing(item);
+    const label = description+'\n'+(shop.vendorName || '#'+shop.vendorId)+' · 單價 '+item.price.toLocaleString()+' Z';
+    let qty = 1;
+    if (item.qty > 1) {
+      const answer = window.prompt(label+'\n購買數量（1～'+item.qty+'）','1');
+      if (answer == null) return;
+      qty = Number(answer.trim());
+      if (!/^\d+$/.test(answer.trim()) || !Number.isSafeInteger(qty) || qty<1 || qty>item.qty) { window.alert('請輸入庫存範圍內的正整數'); return; }
+    }
+    if (!Number.isSafeInteger(qty*item.price)) return;
+    const plainSingle = item.qty===1 && PACK_ITEMS_MAP?.get(item.itemId)?.category==='consumable' &&
+      !item.refine && !(item.cards || []).some(Boolean) && !item.forged && !item.unidentified && !item.broken &&
+      item.price < priceOptions.threshold && !result.truncated &&
+      ![...snapshotOffers(result).values()].some(other=>other.item.name===item.name &&
+        (other.item.itemId!==item.itemId || marketSpec(other.item)!==signature));
+    if (!plainSingle && !window.confirm(label+'\n買 '+qty+' 件，共 '+(qty*item.price).toLocaleString()+' Z？')) return;
+    const current = () => button.isConnected && !document.hidden && state.marketQuickBuy && state.marketCategories &&
+      epoch===refineIdentityEpoch && context()?.selfId===actor.selfId && context()?.snap.mapId===shop.mapId && rowOfferKey(row)===key;
+    purchasePending = true; button.disabled = true;
+    try {
+      const signal = new AbortController().signal;
+      const page = await readMarketPage({mapId:shop.mapId},signal);
+      if (!current()) return;
+      const selectedItem = data => data.shops?.find(s=>s.vendorId===shop.vendorId && (!s.mapId || s.mapId===shop.mapId))?.items?.find(i=>i.cartUid===item.cartUid);
+      let fresh = selectedItem(page);
+      if (!fresh && page.truncated) {
+        let offset = 0;
+        while (current()) {
+          const wait = marketReadAfter - Date.now();
+          if (wait > 0) await sleep(wait);
+          if (!current()) return;
+          const part = await readMarketPage(offset ? {q:item.name,offset} : {q:item.name},signal);
+          fresh = selectedItem(part);
+          const count = part.shops?.reduce((sum,s)=>sum+s.items.length,0);
+          if (fresh || !part.truncated || !count || !Number.isSafeInteger(part.maxDepth)) break;
+          offset += count;
+          if (offset >= part.maxDepth || offset >= part.total) break;
+        }
+      }
+      if (!current()) return;
+      if (!fresh || fresh.itemId!==item.itemId || fresh.price!==item.price || (!Number.isSafeInteger(fresh.qty) || fresh.qty<qty) || marketSpec(fresh)!==signature)
+        throw Error('無法核對這筆掛牌的商品、規格、價格或庫存，請重新搜尋。');
+      const input = cell.querySelector('input[type=number]');
+      const native = [...cell.children].find(el=>el!==button && el.tagName==='BUTTON' && clean(el.textContent)==='購買');
+      if (!input || !native) throw Error('購買欄位已更新，請重新搜尋。');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,String(qty));
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+      await Promise.resolve();
+      if (!current()) return;
+      const latest = nativeMarketResult(field);
+      const displayed = latest && snapshotOffers(latest).get(key)?.item;
+      const props = getCommittedProps(input,p=>p.type==='number' && typeof p.onChange==='function');
+      if (!native.isConnected || native.disabled || Number(props?.value)!==qty || !displayed ||
+          displayed.itemId!==item.itemId || displayed.price!==item.price || displayed.qty<qty || marketSpec(displayed)!==signature)
+        throw Error('遊戲尚未確認數量或掛牌已變更，請再試一次。');
+      if (!submittedListings.has(latest)) submittedListings.set(latest,new Set());
+      submittedListings.get(latest).add(key);
+      native.click();
+      purchaseNotice.textContent = '已送出這筆購買，請查看遊戲回覆。';
+    } catch (error) { purchaseNotice.textContent = error.message; }
+    finally {
+      purchasePending = false; button.disabled = false;
+      if (field.isConnected && !document.hidden && purchaseNotice.textContent) field.querySelector('form')?.after(purchaseNotice);
+    }
   }
 
   let lastNativeResult = null;
@@ -628,7 +690,7 @@
     return true;
   }
 
-  function marketSpec(i, slots = i.slots ?? SLOTS_MAP.get(i.itemId) ?? 0, cards = (i.cards || []).filter(Boolean)) {
+  function marketSpec(i, slots = listingSlots(i) ?? 0, cards = (i.cards || []).filter(Boolean)) {
     return JSON.stringify([i.refine || 0, slots, cards, stable(i.forged ?? null), i.element ?? null, i.starCrumbs ?? 0, stable(i.options ?? null), !!i.unidentified, !!i.broken]);
   }
 
@@ -640,7 +702,7 @@
         if (!i.qty || !i.price) continue;
         const base = clean(i.name) || `道具 #${i.itemId}`;
         const { cat, sub } = classifyItem(i.itemId, base);
-        const slots = i.slots ?? SLOTS_MAP.get(i.itemId) ?? 0;
+        const slots = listingSlots(i) ?? 0;
         const cards = (i.cards || []).filter(Boolean);
         if (i.atk || i.def || i.matk || i.weaponLevel || i.description) {
           recordItemDetail(i.itemId, {
@@ -1015,7 +1077,7 @@
     const host = cf || searchField;
     if (!host || state.marketCategories === false) {
       stopMarketScan();
-      clearMarketQuote();
+      restoreSearchControls();
       document.querySelectorAll('[data-roi-vending-search]').forEach(field=>field.removeAttribute('data-roi-vending-search'));
       marketSessionHost = null;
       returnToCatalog.remove();
@@ -1053,7 +1115,7 @@
     const leg = mktView ? mktPanel.querySelector('#roi-mkt-leg') : [...anchor.children].find((e) => e.tagName === 'LEGEND');
     if (leg && mktSwitch.parentElement !== leg) leg.appendChild(mktSwitch);
     const nativeResult = nativeMarketResult(searchField);
-    syncMarketQuote(searchField,nativeResult);
+    syncSearchPurchases(searchField,nativeResult);
     // 放大鏡使用遊戲自己的查價表單，回應與分頁只屬於該次查價。
     const lookupNames = assistantMarketQueries.get(searchField?.querySelector('form'));
     const lookupResult = lookupNames?.size && (!nativeResult || lookupNames.has(nativeResult.params.q.trim()));
