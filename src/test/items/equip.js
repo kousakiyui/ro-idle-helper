@@ -26,7 +26,7 @@
     const plans = [];
     if (equipEngine) {
       for (const hand of [undefined, 'left']) {
-        const result = equipEngine.ga(s.character,s.inventory,{...s.equipment},uid,hand);
+        const result = equipEngine.ga(s.character,{items:s.inventory},{...s.equipment},uid,hand);
         if (result.ok) plans.push({cmd:{type:'equip',uid,...(hand ? {hand} : {})},slot:result.slot,replaced:result.replaced});
       }
     } else {
@@ -131,8 +131,14 @@
                 revision = view.commandRevision;
               }
               const result = await partyCommand(actor,plan.cmd,revision);
-              if (!remember(result?.view) && epoch === refineIdentityEpoch && actor === state.activeCharId) {
-                if (!remember(await read())) throw Error('尚未取得最新穿戴狀態');
+              const confirmsAction = view => {
+                const equipment = view?.snapshot?.equipment;
+                if (!equipment) return false;
+                return plan.cmd.type === 'equip' ? equipment[plan.slot] === uid : equipment[plan.slot] !== uid;
+              };
+              if (epoch === refineIdentityEpoch && (!state.activeCharId || actor === state.activeCharId)) {
+                const view = confirmsAction(result?.view) ? result.view : await read();
+                if (!remember(view) || !confirmsAction(view)) throw Error('尚未確認最新穿戴狀態');
               }
             } catch (error) { if (epoch === refineIdentityEpoch) alert('快速穿脫已停止，請核對背包。'+error.message); }
             finally { equipBusy = false; readFiberForUi(refreshEquipButtons); }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.6.5.7
+// @version      3.6.5.8
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -5817,7 +5817,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.7 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.8 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -8887,7 +8887,7 @@
     const plans = [];
     if (equipEngine) {
       for (const hand of [undefined, 'left']) {
-        const result = equipEngine.ga(s.character,s.inventory,{...s.equipment},uid,hand);
+        const result = equipEngine.ga(s.character,{items:s.inventory},{...s.equipment},uid,hand);
         if (result.ok) plans.push({cmd:{type:'equip',uid,...(hand ? {hand} : {})},slot:result.slot,replaced:result.replaced});
       }
     } else {
@@ -8992,8 +8992,14 @@
                 revision = view.commandRevision;
               }
               const result = await partyCommand(actor,plan.cmd,revision);
-              if (!remember(result?.view) && epoch === refineIdentityEpoch && actor === state.activeCharId) {
-                if (!remember(await read())) throw Error('尚未取得最新穿戴狀態');
+              const confirmsAction = view => {
+                const equipment = view?.snapshot?.equipment;
+                if (!equipment) return false;
+                return plan.cmd.type === 'equip' ? equipment[plan.slot] === uid : equipment[plan.slot] !== uid;
+              };
+              if (epoch === refineIdentityEpoch && (!state.activeCharId || actor === state.activeCharId)) {
+                const view = confirmsAction(result?.view) ? result.view : await read();
+                if (!remember(view) || !confirmsAction(view)) throw Error('尚未確認最新穿戴狀態');
               }
             } catch (error) { if (epoch === refineIdentityEpoch) alert('快速穿脫已停止，請核對背包。'+error.message); }
             finally { equipBusy = false; readFiberForUi(refreshEquipButtons); }
