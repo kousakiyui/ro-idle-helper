@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.6.5.4
+// @version      3.6.5.5
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -5799,7 +5799,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.4 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.5 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -8843,6 +8843,21 @@
   }
   let equipEngine, equipLoading = false, equipBusy = false;
   const equipSelector = '[data-roi-equip]';
+  let confirmedEquip = null;
+  function effectiveEquipment(native) {
+    if (!confirmedEquip || confirmedEquip.actor !== state.activeCharId || confirmedEquip.epoch !== refineIdentityEpoch) {
+      confirmedEquip = null;
+      return native;
+    }
+    const equipment = {...native};
+    for (const [slot, change] of confirmedEquip.slots) {
+      if (native[slot] !== change.before) confirmedEquip.slots.delete(slot);
+      else if (change.after == null) delete equipment[slot];
+      else equipment[slot] = change.after;
+    }
+    if (!confirmedEquip.slots.size) confirmedEquip = null;
+    return equipment;
+  }
   function equipPlans(s, uid) {
     if (!s?.equipment || s.activity === 'dead' || !Array.isArray(s.inventory)) return [];
     const stack = s.inventory.find(it => it.uid === uid);
@@ -8875,9 +8890,10 @@
       }
     }
     if (bag && equipEngine && state.activeCharId && bag.s.character.name === state.activeCharName) {
+      const snapshot = {...bag.s, equipment:effectiveEquipment(bag.s.equipment || {})};
       for (const {uid,row,st} of bag.rows) {
         if (!st) continue;
-        const plans = equipPlans(bag.s,uid);
+        const plans = equipPlans(snapshot,uid);
         if (!plans.length) continue;
         const host = bag.modern ? row : row.cells[0];
         if (!host) continue;
@@ -8903,19 +8919,37 @@
           const execute = async plan => {
             equipBusy = true;
             try {
-              const current = await partyApiJson('/api/characters/'+actor+'?deferCatchup=1');
-              if (!isCurrent() || +current.characterId !== actor || !Number.isSafeInteger(current.commandRevision) ||
-                  current.snapshot?.inventory?.find(it=>it.uid===uid)?.itemId !== st.itemId ||
+              const read = () => partyApiJson('/api/characters/'+actor+'?deferCatchup=1');
+              const remember = view => {
+                if (epoch !== refineIdentityEpoch || actor !== state.activeCharId || +view?.characterId !== actor ||
+                    !view.snapshot?.equipment || !Array.isArray(view.snapshot.inventory)) return false;
+                const native = readFiberForUi(() => readBackpackContext(true))?.s;
+                if (!native?.equipment || native.character.name !== state.activeCharName) return false;
+                const slots = new Map();
+                const after = view.snapshot.equipment;
+                for (const slot of new Set([...Object.keys(native.equipment),...Object.keys(after)])) {
+                  if (native.equipment[slot] !== after[slot]) slots.set(slot,{before:native.equipment[slot],after:after[slot]});
+                }
+                confirmedEquip = {actor,epoch,slots};
+                return true;
+              };
+              const current = await read();
+              if (!isCurrent() || !remember(current) || !Number.isSafeInteger(current.commandRevision) ||
+                  current.snapshot.inventory.find(it=>it.uid===uid)?.itemId !== st.itemId ||
                   !equipPlans(current.snapshot,uid).some(p=>JSON.stringify(p)===JSON.stringify(plan))) return;
               let revision = current.commandRevision;
               if (plan.clear) {
                 const removed = await partyCommand(actor,{type:'unequip',slot:plan.clear},revision);
                 const view = removed.view;
+                remember(view);
                 if (!isCurrent() || +view?.characterId !== actor || !Number.isSafeInteger(view.commandRevision) ||
                     !equipPlans(view.snapshot,uid).some(p=>p.slot===plan.slot && !p.replaced.length)) throw Error('請核對已卸下的飾品與空位');
                 revision = view.commandRevision;
               }
-              await partyCommand(actor,plan.cmd,revision);
+              const result = await partyCommand(actor,plan.cmd,revision);
+              if (!remember(result?.view) && epoch === refineIdentityEpoch && actor === state.activeCharId) {
+                if (!remember(await read())) throw Error('尚未取得最新穿戴狀態');
+              }
             } catch (error) { if (epoch === refineIdentityEpoch) alert('快速穿脫已停止，請核對背包。'+error.message); }
             finally { equipBusy = false; readFiberForUi(refreshEquipButtons); }
           };
@@ -8923,7 +8957,7 @@
           add(verb, () => {
             if (bar.children.length > 1) { while (bar.children.length > 1) bar.lastChild.remove(); return; }
             const p = plans[0];
-            if (plans.length === 1 && !p.replaced.some(id=>id !== bag.s.equipment[p.slot])) { void execute(p); return; }
+            if (plans.length === 1 && !p.replaced.some(id=>id !== snapshot.equipment[p.slot])) { void execute(p); return; }
             for (const choice of plans) {
               const names = choice.replaced.map(id=>PACK_ITEMS_MAP.get(bag.s.inventory.find(it=>it.uid===id)?.itemId)?.name || '#'+id);
               add((equipEngine.ma[choice.slot] || choice.slot)+(names.length?'・換下 '+names.join('、'): '・空位'),()=>void execute(choice));
