@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.6.7.5
+// @version      3.6.8.1
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -3977,6 +3977,7 @@
     document.addEventListener('visibilitychange', halt);
     if (typeof window !== 'undefined') window.addEventListener('pagehide', leave);
     let view, sentAt = -Infinity, lastDirect = false;
+    const reservedWeapons = new Map();
     const minCommandGapMs = 350;
     const check = () => {
       if (!actor || session.stop || session.pageLeft || (!session.background && (document.hidden || !foregroundHost.isConnected)) ||
@@ -4007,6 +4008,10 @@
       // 首發指令、背景分頁、未取得直接快照或休眠逾時時重讀權威狀態；前景連續敲裝可沿用剛回傳的快照以減少請求數並避免觸發限流。
       const needPreflightRead = sentAt === -Infinity || !lastDirect || document.hidden || sleptMs > 1200;
       const ready = needPreflightRead ? await read() : view.snapshot;
+      for (const [uid, spec] of reservedWeapons) {
+        const kept = ready.inventory.find(item => item.uid === uid);
+        if (!kept || refineSpecKey(kept) !== spec || cmd.uid === uid) throw Error('保留武器已變動，請重新確認');
+      }
       if (cmd.type === 'storageWithdraw') {
         if (ready.weight > beforeWait.weight || ready.inventory.length > beforeWait.inventory.length) {
           throw Error('領倉前背包容量已變動，請重新計算本批');
@@ -4201,13 +4206,30 @@
           }
         }
       }
+      const selected = new Set(opts.uids);
+      let reserveNote = '';
+      if (opts.keepOne) {
+        const best = new Map();
+        const candidates = s.inventory.filter(item => selected.has(item.uid));
+        if (candidates.length !== selected.size) throw Error('選取武器已變動，請重新確認');
+        for (const item of candidates) {
+          const spec = refineSpecKey(item), previous = best.get(spec);
+          if (!previous || (item.refine || 0) > (previous.refine || 0)) best.set(spec, item);
+        }
+        for (const [spec, item] of best) reservedWeapons.set(item.uid, spec);
+        reserveNote = '保留 ' + [...best.values()].map(item =>
+          `+${item.refine || 0} ${refinePack.items.get(item.itemId)?.name || '#' + item.itemId}（${refineSpecLabel(item, refinePack)}）`
+        ).join('、') + '。';
+      }
+      const queue = [...selected].filter(uid => !reservedWeapons.has(uid) && (opts.singleUid == null || opts.singleUid === uid));
+      if (!queue.length) { status('已完成 · ' + reserveNote + '本次沒有要敲的武器'); return; }
       const smithDesc = opts.repeat
-        ? `神工匠平均輪流精煉 ${opts.uids.length} 件武器衝到 +${opts.target}`
-        : `神工匠精煉 ${opts.uids.length} 件武器（各 +1 次即停）`;
-      if (!confirm(smithDesc + '，失敗可能損壞裝備與插卡。繼續？')) {
+        ? `神工匠平均輪流精煉 ${queue.length} 件武器衝到 +${opts.target}`
+        : `神工匠精煉 ${queue.length} 件武器（各 +1 次即停）`;
+      if (!confirm(reserveNote + smithDesc + '，失敗可能損壞裝備與插卡。繼續？')) {
         session.stop = true; status('已取消精煉'); return;
       }
-      const queue = [...new Set(opts.uids)], finished = new Set();
+      const finished = new Set();
       const restockAll = async (priorityOre = null) => {
         if (!opts.restock) return;
         const missing = skillRestockNeeds(refinePack, s, queue, finished, opts);
@@ -4354,6 +4376,7 @@
               '<label class="roi-rf-field"><span class="roi-rf-lbl">模式</span><select aria-label="技能模式" data-mode><option value="target">平均輪流衝目標</option><option value="round">所選各精煉 1 次即停</option><option value="single">單件 +1（僅一次）</option></select></label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-restock checked>背景補料</label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-continue checked>失敗繼續下一件</label>' +
+              '<label class="roi-rf-chip" title="在符合條件的武器中，每種規格留下精煉值最高的那一把"><input type="checkbox" data-keep-one>同規格保留最高精煉 1 件</label>' +
             '</div>' +
             '<div class="roi-rf-actions">' +
               '<button type="button" class="roi-btn roi-btn-primary roi-rf-btn" data-start>領料並精煉</button>' +
@@ -4543,9 +4566,10 @@
             (x.refine||0)>=opts.min && (x.refine||0)<=opts.max && (x.refine||0)<opts.target).map(x=>x.uid);
           if(!uids.length) throw Error('目前背包沒有符合條件的武器');
           const strategy=get('mode').value;
+          const singleUid=strategy==='single' ? (uids.includes(hammerUid)?hammerUid:uids[0]) : null;
           startBtn.disabled=true;
           try {
-            await beginSupplyRun(bag,{skill:true,background:opts.background,uids:strategy==='single'?[uids.includes(hammerUid)?hammerUid:uids[0]]:uids,
+            await beginSupplyRun(bag,{skill:true,background:opts.background,uids,singleUid,keepOne:get('keep-one').checked,
               target:opts.target,repeat:strategy==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
           } finally {
             startBtn.disabled=Boolean(supplySession);
@@ -6280,7 +6304,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.7.5 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.8.1 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">

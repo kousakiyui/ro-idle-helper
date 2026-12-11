@@ -402,6 +402,7 @@
     document.addEventListener('visibilitychange', halt);
     if (typeof window !== 'undefined') window.addEventListener('pagehide', leave);
     let view, sentAt = -Infinity, lastDirect = false;
+    const reservedWeapons = new Map();
     const minCommandGapMs = 350;
     const check = () => {
       if (!actor || session.stop || session.pageLeft || (!session.background && (document.hidden || !foregroundHost.isConnected)) ||
@@ -432,6 +433,10 @@
       // 首發指令、背景分頁、未取得直接快照或休眠逾時時重讀權威狀態；前景連續敲裝可沿用剛回傳的快照以減少請求數並避免觸發限流。
       const needPreflightRead = sentAt === -Infinity || !lastDirect || document.hidden || sleptMs > 1200;
       const ready = needPreflightRead ? await read() : view.snapshot;
+      for (const [uid, spec] of reservedWeapons) {
+        const kept = ready.inventory.find(item => item.uid === uid);
+        if (!kept || refineSpecKey(kept) !== spec || cmd.uid === uid) throw Error('保留武器已變動，請重新確認');
+      }
       if (cmd.type === 'storageWithdraw') {
         if (ready.weight > beforeWait.weight || ready.inventory.length > beforeWait.inventory.length) {
           throw Error('領倉前背包容量已變動，請重新計算本批');
@@ -626,13 +631,30 @@
           }
         }
       }
+      const selected = new Set(opts.uids);
+      let reserveNote = '';
+      if (opts.keepOne) {
+        const best = new Map();
+        const candidates = s.inventory.filter(item => selected.has(item.uid));
+        if (candidates.length !== selected.size) throw Error('選取武器已變動，請重新確認');
+        for (const item of candidates) {
+          const spec = refineSpecKey(item), previous = best.get(spec);
+          if (!previous || (item.refine || 0) > (previous.refine || 0)) best.set(spec, item);
+        }
+        for (const [spec, item] of best) reservedWeapons.set(item.uid, spec);
+        reserveNote = '保留 ' + [...best.values()].map(item =>
+          `+${item.refine || 0} ${refinePack.items.get(item.itemId)?.name || '#' + item.itemId}（${refineSpecLabel(item, refinePack)}）`
+        ).join('、') + '。';
+      }
+      const queue = [...selected].filter(uid => !reservedWeapons.has(uid) && (opts.singleUid == null || opts.singleUid === uid));
+      if (!queue.length) { status('已完成 · ' + reserveNote + '本次沒有要敲的武器'); return; }
       const smithDesc = opts.repeat
-        ? `神工匠平均輪流精煉 ${opts.uids.length} 件武器衝到 +${opts.target}`
-        : `神工匠精煉 ${opts.uids.length} 件武器（各 +1 次即停）`;
-      if (!confirm(smithDesc + '，失敗可能損壞裝備與插卡。繼續？')) {
+        ? `神工匠平均輪流精煉 ${queue.length} 件武器衝到 +${opts.target}`
+        : `神工匠精煉 ${queue.length} 件武器（各 +1 次即停）`;
+      if (!confirm(reserveNote + smithDesc + '，失敗可能損壞裝備與插卡。繼續？')) {
         session.stop = true; status('已取消精煉'); return;
       }
-      const queue = [...new Set(opts.uids)], finished = new Set();
+      const finished = new Set();
       const restockAll = async (priorityOre = null) => {
         if (!opts.restock) return;
         const missing = skillRestockNeeds(refinePack, s, queue, finished, opts);

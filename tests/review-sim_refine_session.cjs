@@ -116,6 +116,35 @@ async function partialContinuation(){
   await skill({outcome:'missingDirect',background:true});
   await native('same');await native('one');await native('same',true);
   await partialContinuation();
+  // 同規格保留最高精煉。補料只計入實際要敲的武器，損壞後也不改敲保留件。
+  {
+    const f=fixture(), c=f.context, inv=f.s.inventory;
+    inv.splice(0,1);
+    inv.find(item=>item.uid===11).refine=1;
+    inv.push({uid:12,itemId:10,qty:1,refine:0,cards:[4001]});
+    c.partyApiJson=async path=>path==='/api/storage'?{storage:{fees:{town:0},items:[{sid:9,itemId:1,qty:10}]}}:f.view();
+    c.partyCommand=async(_,cmd)=>{
+      f.sent.push(cmd);
+      if(cmd.type==='storageWithdraw'){
+        assert.equal(cmd.items[0].qty,2);
+        inv.push({uid:1,itemId:1,qty:2});
+      }else{
+        assert.equal(cmd.uid,10);
+        inv.splice(inv.findIndex(i=>i.uid===10),1);
+        inv.find(i=>i.itemId===1).qty--;
+      }
+      return {view:f.view()};
+    };
+    const opts={skill:true,keepOne:true,repeat:true,restock:true,keepGoing:true,target:2};
+    await c.supplyRun({s:f.s,host:f.host},{...opts,uids:[10,11,12],singleUid:11},()=>{});
+    assert.equal(f.sent.length,0);
+    await c.supplyRun({s:f.s,host:f.host},{...opts,uids:[10,11,12]},()=>{});
+    assert.deepEqual(f.sent.map(cmd=>cmd.type),['storageWithdraw','refine']);
+    await c.supplyRun({s:f.s,host:f.host},{...opts,uids:[11]},()=>{});
+    assert.equal(f.sent.length,2);
+    assert.equal(inv.find(i=>i.uid===11).refine,1);
+    assert.ok(inv.some(i=>i.uid===12));
+  }
   // 神工匠平均輪流衝目標：先拉齊最低精煉等級再輪流升至目標，不會各敲一次就停
   {
     const bf=fixture(), bc=bf.context, bs=bf.s;

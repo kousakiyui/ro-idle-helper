@@ -46,6 +46,7 @@
               '<label class="roi-rf-field"><span class="roi-rf-lbl">模式</span><select aria-label="技能模式" data-mode><option value="target">平均輪流衝目標</option><option value="round">所選各精煉 1 次即停</option><option value="single">單件 +1（僅一次）</option></select></label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-restock checked>背景補料</label>' +
               '<label class="roi-rf-chip"><input type="checkbox" data-continue checked>失敗繼續下一件</label>' +
+              '<label class="roi-rf-chip" title="在符合條件的武器中，每種規格留下精煉值最高的那一把"><input type="checkbox" data-keep-one>同規格保留最高精煉 1 件</label>' +
             '</div>' +
             '<div class="roi-rf-actions">' +
               '<button type="button" class="roi-btn roi-btn-primary roi-rf-btn" data-start>領料並精煉</button>' +
@@ -235,9 +236,10 @@
             (x.refine||0)>=opts.min && (x.refine||0)<=opts.max && (x.refine||0)<opts.target).map(x=>x.uid);
           if(!uids.length) throw Error('目前背包沒有符合條件的武器');
           const strategy=get('mode').value;
+          const singleUid=strategy==='single' ? (uids.includes(hammerUid)?hammerUid:uids[0]) : null;
           startBtn.disabled=true;
           try {
-            await beginSupplyRun(bag,{skill:true,background:opts.background,uids:strategy==='single'?[uids.includes(hammerUid)?hammerUid:uids[0]]:uids,
+            await beginSupplyRun(bag,{skill:true,background:opts.background,uids,singleUid,keepOne:get('keep-one').checked,
               target:opts.target,repeat:strategy==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
           } finally {
             startBtn.disabled=Boolean(supplySession);
