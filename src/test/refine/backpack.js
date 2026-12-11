@@ -106,6 +106,21 @@
     if (!s) return null;
     rows.sort((a, b) => a.row.rowIndex - b.row.rowIndex);
     const invMap = new Map(s.inventory.map((st) => [st.uid, st]));
+    // 舊版表格的清單元件把 {st, def} 保存在 useMemo；使用同一堆疊物件配對。
+    const rowDefs = new Map();
+    let owner = getReactFiber(table), top = owner;
+    while (top?.return) top = top.return;
+    if (top !== tree) owner = owner?.alternate;
+    for (; owner && !rowDefs.size; owner = owner.return) {
+      for (let hook = owner.memoizedState; hook; hook = hook.next) {
+        const entries = hook.memoizedState?.[0];
+        if (!Array.isArray(entries) || !entries[0]?.def) continue;
+        for (const entry of entries) {
+          if (entry?.st && entry.def?.id === entry.st.itemId && invMap.get(entry.st.uid) === entry.st)
+            rowDefs.set(entry.st.uid, entry.def);
+        }
+      }
+    }
     const val = {
       host, table, s,
       rows: rows.map((r) => {
@@ -113,7 +128,7 @@
         const nameBtn = r.row.querySelector('td button');
         const cleanName = clean(nameBtn?.textContent || '').replace(/^\+\d+\s*/, '');
         const cInfo = st ? classifyItem(st.itemId, cleanName) : { cat: 'other', sub: 'other' };
-        return { ...r, st, name: cleanName || `裝備#${st?.itemId}`, cat: cInfo.cat, sub: cInfo.sub };
+        return { ...r, st, def:rowDefs.get(r.uid), name: cleanName || `裝備#${st?.itemId}`, cat: cInfo.cat, sub: cInfo.sub };
       })
     };
     bagMemo = { tree, table, val };

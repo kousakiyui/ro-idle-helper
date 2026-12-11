@@ -23,18 +23,30 @@
     const worn = Object.keys(s.equipment).find(slot => s.equipment[slot] === uid);
     if (worn) return [{cmd:{type:'unequip',slot:worn},slot:worn,replaced:[]}];
     if (def?.category !== 'equipment') return [];
-    if (!equipEngine) {
-      // 使用道具列本身的職業、等級與部位資料；複合換裝交由原生規則。
-      const slot = def.slots?.[0];
-      if (!['armor','garment','shoes'].includes(slot) || def.slots.length !== 1 ||
-          !Number.isFinite(s.character.baseLv) || !Number.isFinite(def.equipLevel) ||
-          s.character.baseLv < def.equipLevel || !(def.jobs === 'all' || Array.isArray(def.jobs) && def.jobs.includes(s.character.job))) return [];
-      return [{cmd:{type:'equip',uid},slot,replaced:s.equipment[slot] ? [s.equipment[slot]] : []}];
-    }
     const plans = [];
-    for (const hand of [undefined, 'left']) {
-      const result = equipEngine.ga(s.character,s.inventory,{...s.equipment},uid,hand);
-      if (result.ok) plans.push({cmd:{type:'equip',uid,...(hand ? {hand} : {})},slot:result.slot,replaced:result.replaced});
+    if (equipEngine) {
+      for (const hand of [undefined, 'left']) {
+        const result = equipEngine.ga(s.character,s.inventory,{...s.equipment},uid,hand);
+        if (result.ok) plans.push({cmd:{type:'equip',uid,...(hand ? {hand} : {})},slot:result.slot,replaced:result.replaced});
+      }
+    } else {
+      const ch = s.character, slots = def.slots;
+      if (!Array.isArray(slots) || !slots.length || !Number.isFinite(ch.baseLv) ||
+          ch.baseLv < (def.equipLevel ?? 0) || !(def.jobs === 'all' || Array.isArray(def.jobs) && def.jobs.includes(ch.job))) return [];
+      let slot = slots[0];
+      if (slot === 'accessory1' || slot === 'accessory2')
+        slot = s.equipment.accessory1 && !s.equipment.accessory2 ? 'accessory2' : 'accessory1';
+      const twoHanded = type => ['2hSword','2hSpear','2hAxe','2hMace','2hStaff','bow','katar'].includes(type);
+      const replaced = new Set([s.equipment[slot]].filter(Boolean));
+      for (const [other, wornUid] of Object.entries(s.equipment)) {
+        if (!wornUid || other === slot) continue;
+        const wornItem = s.inventory.find(it=>it.uid===wornUid);
+        const wornDef = s.quickDefs?.get(wornItem?.itemId) || PACK_ITEMS_MAP?.get(wornItem?.itemId);
+        if (slot === 'weapon' && other === 'shield' && twoHanded(def.weaponType) ||
+            slot === 'shield' && other === 'weapon' && (!wornDef || twoHanded(wornDef.weaponType)) ||
+            slot.startsWith('head') && other.startsWith('head') && (!wornDef || wornDef.slots?.some(part=>slots.includes(part)))) replaced.add(wornUid);
+      }
+      plans.push({cmd:{type:'equip',uid},slot,replaced:[...replaced]});
     }
     const normal = plans[0];
     if (normal?.slot === 'accessory1' && s.equipment.accessory1 && s.equipment.accessory2) {
@@ -48,10 +60,10 @@
     if (bag && (!equipEngine || !PACK_ITEMS_MAP) && !equipLoading && Date.now() >= equipRetryAt) {
       // 只載入已核對匯出介面的原生模組；改版時停用，避免誤判。
       const link = document.querySelector('link[rel="modulepreload"][href="/assets/pet-CIHikMQy.js"]');
-      if (link) {
+      if (link || (!PACK_ITEMS_MAP && document.querySelector('link[rel="modulepreload"][href^="/assets/pack-"]'))) {
         equipLoading = true;
         equipRetryAt = Date.now() + 5000;
-        Promise.allSettled([import(link.href),Promise.resolve().then(loadLootPack)]).then(([result]) => {
+        Promise.allSettled([link ? import(link.href) : null,Promise.resolve().then(loadLootPack)]).then(([result]) => {
           const module = result.value || {};
           if (typeof module.ga === 'function' && module.ma) equipEngine = module;
           readFiberForUi(refreshEquipButtons);
@@ -61,7 +73,8 @@
     const bagActor = bag && (snapshotCharacterId(bag.s) ||
       (bag.s.character.name === state.activeCharName && state.activeCharId));
     if (bag && bagActor && (!state.activeCharId || state.activeCharId === bagActor)) {
-      const snapshot = {...bag.s, equipment:effectiveEquipment(bag.s.equipment || {})};
+      const quickDefs = new Map(bag.rows.filter(r=>r.def).map(r=>[r.st.itemId,r.def]));
+      const snapshot = {...bag.s,quickDefs, equipment:effectiveEquipment(bag.s.equipment || {})};
       for (const {uid,row,st,def} of bag.rows) {
         if (!st) continue;
         const plans = equipPlans(snapshot,uid,def);
@@ -107,14 +120,14 @@
               const current = await read();
               if (!isCurrent() || !remember(current) || !Number.isSafeInteger(current.commandRevision) ||
                   current.snapshot.inventory.find(it=>it.uid===uid)?.itemId !== st.itemId ||
-                  !equipPlans(current.snapshot,uid,def).some(p=>JSON.stringify(p)===JSON.stringify(plan))) return;
+                  !equipPlans({...current.snapshot,quickDefs},uid,def).some(p=>JSON.stringify(p)===JSON.stringify(plan))) return;
               let revision = current.commandRevision;
               if (plan.clear) {
                 const removed = await partyCommand(actor,{type:'unequip',slot:plan.clear},revision);
                 const view = removed.view;
                 remember(view);
                 if (!isCurrent() || +view?.characterId !== actor || !Number.isSafeInteger(view.commandRevision) ||
-                    !equipPlans(view.snapshot,uid,def).some(p=>p.slot===plan.slot && !p.replaced.length)) throw Error('請核對已卸下的飾品與空位');
+                    !equipPlans({...view.snapshot,quickDefs},uid,def).some(p=>p.slot===plan.slot && !p.replaced.length)) throw Error('請核對已卸下的飾品與空位');
                 revision = view.commandRevision;
               }
               const result = await partyCommand(actor,plan.cmd,revision);
@@ -130,7 +143,7 @@
             const p = plans[0];
             if (plans.length === 1 && !p.replaced.some(id=>id !== snapshot.equipment[p.slot])) { void execute(p); return; }
             for (const choice of plans) {
-              const names = choice.replaced.map(id=>PACK_ITEMS_MAP.get(bag.s.inventory.find(it=>it.uid===id)?.itemId)?.name || '#'+id);
+              const names = choice.replaced.map(id=>(quickDefs.get(bag.s.inventory.find(it=>it.uid===id)?.itemId) || PACK_ITEMS_MAP?.get(bag.s.inventory.find(it=>it.uid===id)?.itemId))?.name || '#'+id);
               add((equipEngine?.ma[choice.slot] || choice.slot)+(names.length?'・換下 '+names.join('、'): '・空位'),()=>void execute(choice));
             }
           });
