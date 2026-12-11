@@ -63,6 +63,11 @@ async function run(scenario){
       assert.equal(extra.disabled,false);
       extra.value='2';extra.onchange();
       assert.equal(extra.disabled,true);
+      assert.equal(extra.value,'');
+      assert.ok(extra.options[2].disabled && extra.options[2].hidden);
+      dialog.querySelector('li:last-child button:last-child').click();
+      assert.ok(!extra.disabled && !extra.options[2].disabled && !extra.options[2].hidden);
+      extra.value='2';extra.onchange();
       assert.match(dialog.textContent,/已選 2 項，每封上限 2 項/);
     }
     if(scenario==='heavy') dialog.querySelector('input[type=number]').value='20000';

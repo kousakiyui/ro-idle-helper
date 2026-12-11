@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.6.8.2
+// @version      3.6.8.3
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -2712,11 +2712,17 @@
       .filter(h => h.childElementCount <= 3 && isRareHeading(h.textContent));
     if (!headings.length) headings = [...document.querySelectorAll('div,p,span')];
     for (const h of headings) {
-      if (h.childElementCount > 3 || !visible(h) || h.closest('[data-ro-rare-helper]') || !isRareHeading(h.textContent) || h.querySelector('input')) continue;
+      if (h.childElementCount > 3 || !isRareHeading(h.textContent) || !visible(h) || h.closest('[data-ro-rare-helper]') || h.querySelector('input')) continue;
       const field = h.closest('fieldset');
       let matched = false, parent = h.parentElement;
       for (let i = 0; parent && parent !== document.body && i < 6; i++, parent = parent.parentElement) {
-        if (parent.querySelector('input[type="checkbox"]') && (findRareBoundary(parent) || parent.querySelectorAll('input[type="checkbox"]').length >= 2)) {
+        // 只需確認第二個勾選框存在，避免列舉整份道具清單。
+        const inputs = parent.getElementsByTagName('input');
+        let boxes = 0;
+        for (let index = 0; inputs[index]; index++) {
+          if (inputs[index].type === 'checkbox' && ++boxes === 2) break;
+        }
+        if (boxes === 2 || (boxes === 1 && findRareBoundary(parent))) {
           found.add(parent); matched = true; break;
         }
       }
@@ -2724,7 +2730,7 @@
     }
     for (const r of rareKnownRoots) {
       if (!r.isConnected) { rareKnownRoots.delete(r); continue; }
-      if (visible(r) && [...r.querySelectorAll('legend,h2,h3,h4,strong,b,div,p,span')].some((h) => h.childElementCount <= 3 && isRareHeading(h.textContent))) found.add(r);
+      if (!found.has(r) && visible(r) && [...r.querySelectorAll('legend,h2,h3,h4,strong,b,div,p,span')].some((h) => h.childElementCount <= 3 && isRareHeading(h.textContent))) found.add(r);
     }
     const res = [...found].filter((r) => ![...found].some((o) => o !== r && r.contains(o)));
     res.forEach((r) => rareKnownRoots.add(r));
@@ -3755,16 +3761,32 @@
       }
       return nextPrice;
     }
+    // 同一份倉庫快照只篩選一次各種礦石。保持倉位次序，僅對最後採用的組合分組。
+    const oreStacks = new Map();
+    const inventoryStacks = new Set(inv.map(x => JSON.stringify([x.itemId, !!x.locked, !!x.bound, x.expiresWallMs ?? 0])));
+    function finalize(batch) {
+      if (!batch) return null;
+      const { equipment, incoming } = batch;
+      const added = new Set(incoming);
+      return { ...batch, existing: equipment.filter(item => !added.has(item)), groups: groupRefineItems(equipment, pack) };
+    }
     function fit(incoming, allEquipment, needs, price) {
       if (incoming.some(x => !Number.isSafeInteger(x.sid) || x.sid <= 0)) return null;
       const picks = incoming.map(x => ({ sid: x.sid, qty: 1 }));
       let units = Math.round(s.weight * 10) + incoming.length * weight(id), slots = inv.length + incoming.length;
-      const stacks = new Set(inv.map(x => JSON.stringify([x.itemId, !!x.locked, !!x.bound, x.expiresWallMs ?? 0])));
+      const stacks = new Set(inventoryStacks);
       for (const [ore, count] of needs) {
-        let left = count - inv.filter(x => x.itemId === ore).reduce((n, x) => n + x.qty, 0);
-        for (const x of rows) {
+        if (!oreStacks.has(ore)) {
+          const have = inv.filter(x => x.itemId === ore).reduce((n, x) => n + x.qty, 0);
+          oreStacks.set(ore, { have, rows: null });
+        }
+        const stock = oreStacks.get(ore);
+        let left = count - stock.have;
+        if (left <= 0) continue;
+        stock.rows ??= rows.filter(x => x.itemId === ore && !x.locked && Number.isSafeInteger(x.sid) &&
+          x.sid > 0 && Number.isSafeInteger(x.qty) && x.qty > 0);
+        for (const x of stock.rows) {
           if (left <= 0) break;
-          if (x.itemId !== ore || x.locked || !Number.isSafeInteger(x.sid) || x.sid <= 0 || !Number.isSafeInteger(x.qty) || x.qty <= 0) continue;
           const qty = Math.min(left, x.qty), key = JSON.stringify([ore, false, !!x.bound, x.expiresWallMs ?? 0]);
           picks.push({ sid: x.sid, qty });
           if (!stacks.has(key)) { stacks.add(key); slots++; }
@@ -3774,10 +3796,9 @@
       }
       if (picks.length && !hasStorageFee) return null;
       if (!(units < s.derived?.weightMax * 9) || slots > 100 || !(price + (picks.length ? fee : 0) <= s.character.zeny) || picks.length > 100) return null;
-      const groups = groupRefineItems(allEquipment, pack);
-      return { equipment: allEquipment, incoming, existing: allEquipment.filter(x => !incoming.includes(x)), groups, needs, price, picks };
+      return { equipment: allEquipment, incoming, needs, price, picks };
     }
-    if (skillOre) return fit([], [], new Map([[skillOre, 1]]), 0);
+    if (skillOre) return finalize(fit([], [], new Map([[skillOre, 1]]), 0));
 
     const existing = inv.filter(x => x.itemId === id && refineFilterMatch(x, filters, wornSet) &&
       (((x.refine || 0) >= min && (x.refine || 0) <= max) || filters.continuingUids?.has(x.uid)) && (x.refine || 0) < target)
@@ -3796,14 +3817,14 @@
         if (!batch) break;
         best = batch; chosen = [...chosen, ...g.items]; needs = nextNeeds; price = nextPrice;
       }
-      if (best) return best;
+      if (best) return finalize(best);
       const firstGroup = specGroups[0];
       for (let k = firstGroup.items.length - 1; k >= 1; k--) {
         const partNeeds = new Map();
         let partPrice = 0;
         for (let idx = 0; idx < k; idx++) partPrice = addCost(firstGroup.items[idx], partNeeds, partPrice);
         const partialBatch = fit([], firstGroup.items, partNeeds, partPrice);
-        if (partialBatch) return { ...partialBatch, partial: true };
+        if (partialBatch) return finalize({ ...partialBatch, partial: true });
       }
       // 單件多階一次裝不下時，退回至少先領 1 階材料（讓原版 refineTo 先煉完這階再續領）。
       const lead = firstGroup.items[0];
@@ -3811,7 +3832,7 @@
       const normal = steps[stepIdx], step = enriched && normal?.rate < 100 && normal.enriched ? normal.enriched : normal;
       if (Number.isInteger(step?.material) && Number.isFinite(step.price ?? normal?.price)) {
         const oneStep = fit([], firstGroup.items, new Map([[step.material, 1]]), step.price ?? normal.price);
-        if (oneStep) return { ...oneStep, partial: true };
+        if (oneStep) return finalize({ ...oneStep, partial: true });
       }
       return null;
     }
@@ -3833,14 +3854,15 @@
       if (!batch) break;
       best = batch; incoming.push(x); needs = nextNeeds; price = nextPrice;
     }
-    return best;
+    return finalize(best);
   }
   function skillRestockNeeds(pack, s, queue, finished, opts) {
     const needs = new Map();
+    const byUid = new Map((s.inventory || []).map(item => [item.uid, item]));
     const ability = s.character.skills?.WS_WEAPONREFINE || 0;
     for (const uid of queue) {
       if (finished.has(uid)) continue;
-      const item = (s.inventory || []).find(x => x.uid === uid);
+      const item = byUid.get(uid);
       if (!item || item.locked || item.broken || item.unidentified) continue;
       const def = pack.items.get(item.itemId);
       if (def?.weaponType == null) continue;
@@ -4085,18 +4107,21 @@
           }
           // 先以目前背包預檢所有即將處理的規格群組是否會與原版 scope='same' 衝突（避免白領倉）。
           const wornSet = refineWornSet(s);
-          for (const g of opts.mode === 'one' ? [] : batch.groups) {
-            const existingInGroup = g.items.filter(x => batch.existing.includes(x));
-            const existingUids = new Set(existingInGroup.map(x => x.uid));
-            const specConflicts = (s.inventory || []).filter(x =>
-              refineSpecKey(x) === g.specKey &&
-              (filters.includeWorn || !wornSet.has(x.uid)) &&
-              !x.locked && !x.broken && !x.unidentified &&
-              (x.refine || 0) < opts.target &&
-              !existingUids.has(x.uid)
-            );
-            if (specConflicts.length) {
-              throw Error(`原生批量會額外納入未選裝備（${g.label}）：${formatRefineConflicts(specConflicts, refinePack, wornSet)}；請調整條件、起始範圍或先上鎖`);
+          if (opts.mode !== 'one') {
+            const existing = new Set(batch.existing);
+            const conflicts = new Map();
+            for (const item of s.inventory) {
+              if (existing.has(item) || item.itemId !== opts.id || item.locked || item.broken || item.unidentified ||
+                  (!filters.includeWorn && wornSet.has(item.uid)) || (item.refine || 0) >= opts.target) continue;
+              const key = refineSpecKey(item);
+              if (!conflicts.has(key)) conflicts.set(key, []);
+              conflicts.get(key).push(item);
+            }
+            for (const g of batch.groups) {
+              const specConflicts = conflicts.get(g.specKey);
+              if (specConflicts) {
+                throw Error(`原生批量會額外納入未選裝備（${g.label}）：${formatRefineConflicts(specConflicts, refinePack, wornSet)}；請調整條件、起始範圍或先上鎖`);
+              }
             }
           }
           if (!confirmed) {
@@ -4242,9 +4267,10 @@
       while (queue.length) {
         let pickIndex = 0;
         if (opts.repeat && queue.length > 1) {
+          const byUid = new Map(s.inventory.map(item => [item.uid, item]));
           let minRefine = Infinity;
           for (let i = 0; i < queue.length; i++) {
-            const candidate = s.inventory.find(x => x.uid === queue[i]);
+            const candidate = byUid.get(queue[i]);
             const lv = candidate ? (candidate.refine || 0) : -1;
             if (lv < minRefine) { minRefine = lv; pickIndex = i; }
           }
@@ -5509,6 +5535,7 @@
     return true;
   }
 
+  const marketRowCache = new WeakMap();
   function renderMkt() {
     if (mktPanel.hidden) return;
     mktKeyMap = allMarket.checked && marketSnapshot ? marketSnapshot : lastNativeResult ? mktCrossMap : new Map(mktListings.map(row => [row.key, row]));
@@ -5559,14 +5586,21 @@
       }
       status.append(' 第 ' + (marketPage + 1) + ' / ' + pages + ' 頁，共 ' + shown.length + ' 筆');
     }
-    const rows = shown.slice(marketPage * 120, (marketPage + 1) * 120).map((r) => {
+    const pageRows = shown.slice(marketPage * 120, (marketPage + 1) * 120);
+    const rows = pageRows.map((r) => {
       const age = Math.floor((Date.now() - r.seen) / 60000);
       const src = r.source === 'cross' ? `·搜尋${age < 1 ? '剛剛' : age + '分前'}` : '';
+      const favorite = mktFavs.has(r.id);
+      const town = TOWN_NAMES[r.city] || r.city;
+      const signature = JSON.stringify([r.key, r.id, r.name, r.refine, r.cards.length, r.changeTag,
+        r.price, r.qty, r.seller, town, src, favorite]);
+      const cached = marketRowCache.get(r);
+      if (cached?.signature === signature && cached.row.parentElement === mktRowsBox) return cached.row;
       const row = element('div');
       row.className = 'roi-mkt-row';
       row.dataset.rkey = r.key;
       const item = element('span', null, 'display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap');
-      const fav = element('button', mktFavs.has(r.id) ? '★' : '☆', mktFavs.has(r.id) ? 'color:var(--roi-warning)' : '');
+      const fav = element('button', favorite ? '★' : '☆', favorite ? 'color:var(--roi-warning)' : '');
       fav.type = 'button'; fav.className = 'roi-btn roi-btn-sm'; fav.dataset.act = 'fav';
       const img = element('img', null, 'width:21px;height:21px;object-fit:contain');
       img.src = `/client/item/${r.id}.png`; img.loading = 'lazy';
@@ -5581,11 +5615,16 @@
       find.type = 'button'; find.className = 'roi-btn roi-btn-sm'; find.dataset.act = 'find'; find.title = '查詢這項商品的跨城攤位'; find.setAttribute('aria-label','跨城查價：'+r.name);
       price.append(money, find);
       const seller = element('span', r.seller, clip);
-      seller.append(element('small', ` (${TOWN_NAMES[r.city] || r.city}${src})`, 'color:var(--roi-info)'));
+      seller.append(element('small', ` (${town}${src})`, 'color:var(--roi-info)'));
       row.append(item, price, element('span', '剩 ' + r.qty, 'text-align:right'), seller);
+      marketRowCache.set(r, { signature, row });
       return row;
     });
     if (rows.length) {
+      const currentHead = mktRowsBox.firstElementChild;
+      if (mktRowsBox.childElementCount === rows.length + 1 &&
+          currentHead.classList.contains('roi-mkt-head') &&
+          rows.every((row, i) => row.previousElementSibling === (i ? rows[i - 1] : currentHead))) return;
       const head = element('div');
       head.className = 'roi-mkt-head';
       head.append(
@@ -6315,7 +6354,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.8.2 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.8.3 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -9730,7 +9769,7 @@
       const candidates=grid
         ? [...grid.querySelectorAll('button[aria-label$="的物品資訊"]')].map(info=>info.parentElement)
         : field.querySelectorAll(':scope > ul > li');
-      const stacks=new Map(initial.storage.items.map(item=>[item.sid,item]));
+      const stacks=initial.stacks;
       const eligible=(row,item,data)=>item && item.itemId===row.id && data.pack.items.has(row.id) &&
         !data.pack.items.get(row.id).noTrade && !item.locked && !item.bound && !data.guard.lock?.includes(row.id) && positiveId(item.qty);
       for(const candidate of candidates){
@@ -9754,22 +9793,22 @@
         pickerFrag.append(option);
       }
       picker.replaceChildren(pickerFrag);
+      let available=choiceOptions.size;
+      function markChoice(sid, taken){
+        const option=choiceOptions.get(sid);
+        if(!option || option.disabled===taken)return;
+        option.hidden=taken;
+        option.disabled=taken;
+        available+=taken ? -1 : 1;
+      }
       function updateSelection(){
-        const selected=new Set(rows.map(r=>r.sid));
-        let available=0;
-        for(const [sid,option] of choiceOptions){
-          const taken=selected.has(sid);
-          option.hidden=taken;
-          option.disabled=taken;
-          if(!taken)available++;
-        }
-        picker.value='';
         picker.disabled=available===0 || (!batch && rows.length>=limit);
         send.disabled=!rows.length;
         status.textContent='已選 '+rows.length+' 項，每封上限 '+limit+' 項；核對時依負重計算封數與費用';
       }
       picker.onchange=()=>{
         const row=choices.get(Number(picker.value));
+        picker.selectedIndex=0;
         if(!row || rows.some(r=>r.sid===row.sid) || (!batch && rows.length>=limit))return;
         try{
           check();row.verify();row.qty=1;appendRow(row);rows.push(row);updateSelection();
@@ -9788,9 +9827,9 @@
         remove.onclick=()=>{
           const index=rows.indexOf(row);
           if(index<0)return;
-          rows.splice(index,1);entry.remove();updateSelection();
+          rows.splice(index,1);entry.remove();markChoice(row.sid,false);updateSelection();
         };
-        entry.append(nameSpan,units,all,remove);list.append(entry);row.units=units;
+        entry.append(nameSpan,units,all,remove);list.append(entry);row.units=units;markChoice(row.sid,true);
       }
       for(const row of rows)appendRow(row);
       footer.prepend(back,send);updateSelection();

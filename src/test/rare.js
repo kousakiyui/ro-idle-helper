@@ -65,11 +65,17 @@
       .filter(h => h.childElementCount <= 3 && isRareHeading(h.textContent));
     if (!headings.length) headings = [...document.querySelectorAll('div,p,span')];
     for (const h of headings) {
-      if (h.childElementCount > 3 || !visible(h) || h.closest('[data-ro-rare-helper]') || !isRareHeading(h.textContent) || h.querySelector('input')) continue;
+      if (h.childElementCount > 3 || !isRareHeading(h.textContent) || !visible(h) || h.closest('[data-ro-rare-helper]') || h.querySelector('input')) continue;
       const field = h.closest('fieldset');
       let matched = false, parent = h.parentElement;
       for (let i = 0; parent && parent !== document.body && i < 6; i++, parent = parent.parentElement) {
-        if (parent.querySelector('input[type="checkbox"]') && (findRareBoundary(parent) || parent.querySelectorAll('input[type="checkbox"]').length >= 2)) {
+        // 只需確認第二個勾選框存在，避免列舉整份道具清單。
+        const inputs = parent.getElementsByTagName('input');
+        let boxes = 0;
+        for (let index = 0; inputs[index]; index++) {
+          if (inputs[index].type === 'checkbox' && ++boxes === 2) break;
+        }
+        if (boxes === 2 || (boxes === 1 && findRareBoundary(parent))) {
           found.add(parent); matched = true; break;
         }
       }
@@ -77,7 +83,7 @@
     }
     for (const r of rareKnownRoots) {
       if (!r.isConnected) { rareKnownRoots.delete(r); continue; }
-      if (visible(r) && [...r.querySelectorAll('legend,h2,h3,h4,strong,b,div,p,span')].some((h) => h.childElementCount <= 3 && isRareHeading(h.textContent))) found.add(r);
+      if (!found.has(r) && visible(r) && [...r.querySelectorAll('legend,h2,h3,h4,strong,b,div,p,span')].some((h) => h.childElementCount <= 3 && isRareHeading(h.textContent))) found.add(r);
     }
     const res = [...found].filter((r) => ![...found].some((o) => o !== r && r.contains(o)));
     res.forEach((r) => rareKnownRoots.add(r));

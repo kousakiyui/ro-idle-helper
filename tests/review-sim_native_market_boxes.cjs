@@ -33,7 +33,11 @@ async function run() {
   assert.equal(rows().length, 2);
   assert.match(rows()[0].textContent, /100 Z/);
   assert.match(rows()[1].textContent, /300 Z/);
+  const firstRow = rows()[0];
+  d.querySelector('#roi-mkt-q').dispatchEvent(new w.Event('input'));
+  assert.equal(rows()[0], firstRow, '相同商品保留現有列');
   rows()[0].querySelector('[data-act="fav"]').click();
+  assert.equal(rows()[0].querySelector('[data-act="fav"]').textContent, '★');
   component.memoizedState.memoizedState = offers(item, { ...item, itemId: 909, name: '結晶', price: 1, cartUid: 4 });
   w.api.syncMktMount();
   assert.match(rows()[0].textContent, /短劍/);

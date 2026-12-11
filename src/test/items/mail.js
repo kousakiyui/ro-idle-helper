@@ -207,7 +207,7 @@
       const candidates=grid
         ? [...grid.querySelectorAll('button[aria-label$="的物品資訊"]')].map(info=>info.parentElement)
         : field.querySelectorAll(':scope > ul > li');
-      const stacks=new Map(initial.storage.items.map(item=>[item.sid,item]));
+      const stacks=initial.stacks;
       const eligible=(row,item,data)=>item && item.itemId===row.id && data.pack.items.has(row.id) &&
         !data.pack.items.get(row.id).noTrade && !item.locked && !item.bound && !data.guard.lock?.includes(row.id) && positiveId(item.qty);
       for(const candidate of candidates){
@@ -231,22 +231,22 @@
         pickerFrag.append(option);
       }
       picker.replaceChildren(pickerFrag);
+      let available=choiceOptions.size;
+      function markChoice(sid, taken){
+        const option=choiceOptions.get(sid);
+        if(!option || option.disabled===taken)return;
+        option.hidden=taken;
+        option.disabled=taken;
+        available+=taken ? -1 : 1;
+      }
       function updateSelection(){
-        const selected=new Set(rows.map(r=>r.sid));
-        let available=0;
-        for(const [sid,option] of choiceOptions){
-          const taken=selected.has(sid);
-          option.hidden=taken;
-          option.disabled=taken;
-          if(!taken)available++;
-        }
-        picker.value='';
         picker.disabled=available===0 || (!batch && rows.length>=limit);
         send.disabled=!rows.length;
         status.textContent='已選 '+rows.length+' 項，每封上限 '+limit+' 項；核對時依負重計算封數與費用';
       }
       picker.onchange=()=>{
         const row=choices.get(Number(picker.value));
+        picker.selectedIndex=0;
         if(!row || rows.some(r=>r.sid===row.sid) || (!batch && rows.length>=limit))return;
         try{
           check();row.verify();row.qty=1;appendRow(row);rows.push(row);updateSelection();
@@ -265,9 +265,9 @@
         remove.onclick=()=>{
           const index=rows.indexOf(row);
           if(index<0)return;
-          rows.splice(index,1);entry.remove();updateSelection();
+          rows.splice(index,1);entry.remove();markChoice(row.sid,false);updateSelection();
         };
-        entry.append(nameSpan,units,all,remove);list.append(entry);row.units=units;
+        entry.append(nameSpan,units,all,remove);list.append(entry);row.units=units;markChoice(row.sid,true);
       }
       for(const row of rows)appendRow(row);
       footer.prepend(back,send);updateSelection();
