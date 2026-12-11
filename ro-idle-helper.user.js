@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手
 // @namespace    local.ro-idle.warehouse-helper
-// @version      3.6.5.3
+// @version      3.6.6
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -42,7 +42,7 @@
   function validatePrefs(value) {
     if (!isPlainRecord(value)) throw Error('偏好設定格式不符');
     const result = {};
-    for (const key of ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect', 'stopAlerts', 'boxEntry', 'boxDeposit', 'marketCategories', 'townScroll', 'priceSearch', 'smithEntry', 'rotationEntry', 'hudAutoYield', 'cartShortcut', 'quickFavorites', 'refineMaster', 'partyMoveEntry', 'mvpBadge', 'itemMenu', 'menuMail', 'menuSearch', 'menuFavorite', 'menuBox', 'menuHammer', 'menuBatch', 'menuCopy', 'whAutoEquipCard', 'hudMin', 'mktUpperFold', 'charAttentionOnly', 'charAttentionFirst']) {
+    for (const key of ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect', 'stopAlerts', 'boxEntry', 'boxDeposit', 'marketCategories', 'townScroll', 'priceSearch', 'smithEntry', 'rotationEntry', 'hudAutoYield', 'quickEquip', 'cartShortcut', 'quickFavorites', 'refineMaster', 'partyMoveEntry', 'mvpBadge', 'itemMenu', 'menuMail', 'menuSearch', 'menuFavorite', 'menuBox', 'menuHammer', 'menuBatch', 'menuCopy', 'whAutoEquipCard', 'hudMin', 'mktUpperFold', 'charAttentionOnly', 'charAttentionFirst']) {
       if (!Object.hasOwn(value, key)) continue;
       if (typeof value[key] !== 'boolean') throw Error('偏好設定的 ' + key + ' 必須是開關');
       result[key] = value[key];
@@ -776,7 +776,7 @@
     missed: 0,
     sound: false, notify: false, moneyColor: true, itemHover: true, marketHover: true,
     stopAlerts: true, boxEntry: true, boxDeposit: true, marketCategories: true, townScroll: true, priceSearch: true, smithEntry: true, rotationEntry: true,
-    hudAutoYield: true, cartShortcut: true, quickFavorites: true, refineMaster: true, partyMoveEntry: true, mvpBadge: true, itemMenu: true, menuMail: true, menuSearch: true, menuFavorite: true, menuBox: true, menuHammer: true, menuBatch: true, menuCopy: true,
+    hudAutoYield: true, quickEquip: true, cartShortcut: true, quickFavorites: true, refineMaster: true, partyMoveEntry: true, mvpBadge: true, itemMenu: true, menuMail: true, menuSearch: true, menuFavorite: true, menuBox: true, menuHammer: true, menuBatch: true, menuCopy: true,
     whProtectPins: true, mvpMergeRoster: false, charAlerts: {}, whProtect: true, whAutoEquipCard: true,
     whMarks: {}, whAutoLocks: {}, customProtectWords: [],
     hudMin: false, hudPos: null, mktUpperFold: false,
@@ -846,7 +846,7 @@
   }
 
   const prefKeys = ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect',
-    'stopAlerts', 'boxEntry', 'boxDeposit', 'marketCategories', 'townScroll', 'priceSearch', 'smithEntry', 'rotationEntry', 'hudAutoYield', 'cartShortcut', 'quickFavorites', 'refineMaster', 'partyMoveEntry', 'mvpBadge', 'itemMenu', 'menuMail', 'menuSearch', 'menuFavorite', 'menuBox', 'menuHammer', 'menuBatch', 'menuCopy', 'whAutoEquipCard', 'hudMin', 'hudPos', 'mktUpperFold', 'hudMetrics', 'hudCompactMetrics',
+    'stopAlerts', 'boxEntry', 'boxDeposit', 'marketCategories', 'townScroll', 'priceSearch', 'smithEntry', 'rotationEntry', 'hudAutoYield', 'quickEquip', 'cartShortcut', 'quickFavorites', 'refineMaster', 'partyMoveEntry', 'mvpBadge', 'itemMenu', 'menuMail', 'menuSearch', 'menuFavorite', 'menuBox', 'menuHammer', 'menuBatch', 'menuCopy', 'whAutoEquipCard', 'hudMin', 'hudPos', 'mktUpperFold', 'hudMetrics', 'hudCompactMetrics',
     'hudNumberFormat', 'charAttentionOnly', 'charAttentionFirst'];
   const prefValueSig = (value) => JSON.stringify(value ?? null);
   // 本頁最後一次與已存值同步時的各欄位；儲存時只寫入與此不同（本頁改過）的欄位。
@@ -3405,7 +3405,10 @@
 
     // 道具列來自同一份原生背包快照。只讀取清單祖先的已提交 Hook，
     // 避免從其他浮動面板或未提交的 React 更新取得另一個角色。
-    let s;
+    const matchesInventory = snap => snap?.character && Array.isArray(snap.inventory) &&
+      typeof snap.mapId === 'string' && props.items.every(({st}) => snap.inventory.includes(st));
+    const owner = getCommittedProps(list, p => matchesInventory(p.s) || matchesInventory(p.snap));
+    let s = [owner?.s, owner?.snap].find(matchesInventory);
     for (let depth = 0; !s && fiber && depth < 40; depth++, fiber = fiber.return) {
       if (typeof fiber.type !== 'function') continue;
       for (let hook = fiber.memoizedState, count = 0; hook && count < 100; hook = hook.next, count++) {
@@ -3425,7 +3428,7 @@
       const entry = entries.get(uid);
       if (!entry || !visible(row)) continue;
       const name = clean(entry.def?.name || row.textContent).replace(/^\+\d+\s*/, '');
-      rows.push({ uid, row, button: row, st: entry.st, name, ...classifyItem(entry.st.itemId, name) });
+      rows.push({ uid, row, button: row, st: entry.st, def:entry.def, name, ...classifyItem(entry.st.itemId, name) });
     }
     const val = { host, anchor, table: list, detail, modern: true, s, rows };
     bagMemo = { tree, table: list, val };
@@ -3483,6 +3486,21 @@
     if (!s) return null;
     rows.sort((a, b) => a.row.rowIndex - b.row.rowIndex);
     const invMap = new Map(s.inventory.map((st) => [st.uid, st]));
+    // 舊版表格的清單元件把 {st, def} 保存在 useMemo；使用同一堆疊物件配對。
+    const rowDefs = new Map();
+    let owner = getReactFiber(table), top = owner;
+    while (top?.return) top = top.return;
+    if (top !== tree) owner = owner?.alternate;
+    for (; owner && !rowDefs.size; owner = owner.return) {
+      for (let hook = owner.memoizedState; hook; hook = hook.next) {
+        const entries = hook.memoizedState?.[0];
+        if (!Array.isArray(entries) || !entries[0]?.def) continue;
+        for (const entry of entries) {
+          if (entry?.st && entry.def?.id === entry.st.itemId && invMap.get(entry.st.uid) === entry.st)
+            rowDefs.set(entry.st.uid, entry.def);
+        }
+      }
+    }
     const val = {
       host, table, s,
       rows: rows.map((r) => {
@@ -3490,7 +3508,7 @@
         const nameBtn = r.row.querySelector('td button');
         const cleanName = clean(nameBtn?.textContent || '').replace(/^\+\d+\s*/, '');
         const cInfo = st ? classifyItem(st.itemId, cleanName) : { cat: 'other', sub: 'other' };
-        return { ...r, st, name: cleanName || `裝備#${st?.itemId}`, cat: cInfo.cat, sub: cInfo.sub };
+        return { ...r, st, def:rowDefs.get(r.uid), name: cleanName || `裝備#${st?.itemId}`, cat: cInfo.cat, sub: cInfo.sub };
       })
     };
     bagMemo = { tree, table, val };
@@ -4616,7 +4634,7 @@
   document.addEventListener('click', (event) => {
     if (state.cartShortcut === false || event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof Element) || target.closest('[data-roi-equip]')) return;
     const modern = target.closest('[role="listbox"][aria-label="道具"] [role="option"], [role="group"][aria-label="道具"] button[aria-selected]');
     const tabPanel = modern?.closest('[role="tabpanel"][aria-label="道具"]');
     const classic = target.closest('table.xp-table tbody tr');
@@ -5799,7 +5817,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.3</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.6</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -5884,6 +5902,7 @@
             <label>本角怪物同步 <select data-ro-mirror="[data-roi-mon-mode]"></select></label>
 </details>
           <details class="ro-box roi-disclosure" data-ro-section="refine"><summary>背包與精煉</summary>
+            <label><input type="checkbox" data-ro-pref="quickEquip"> 顯示背包列首快速穿脫按鈕</label>
             <label><input type="checkbox" data-ro-pref="smithEntry"> 顯示已學習的神工匠技能入口</label><label><input type="checkbox" data-ro-pref="refineMaster"> 顯示背包精煉大師與神工匠入口</label>
             <small data-ro-refine-owner></small><label>精煉處理方式 <select data-ro-mirror="[data-roi-supply] [data-refine-mode]"></select></label>
             <label>安全值以上用濃縮礦 <input type="checkbox" data-ro-mirror="[data-roi-supply] [data-rich]"></label>
@@ -6204,7 +6223,7 @@
         if (key.startsWith('charAttention')) renderChars();
         if (key === 'mvpMergeRoster' || key === 'mvpBadge' || key === 'rotationEntry') mvpRadar?.refreshPreferences();
         if (key === 'hudAutoYield') hudYield?.();
-        if (['partyMoveEntry','quickFavorites','refineMaster','whProtect','marketCategories','townScroll','priceSearch','boxEntry','smithEntry'].includes(key)) runPageRouter();
+        if (['quickEquip','partyMoveEntry','quickFavorites','refineMaster','whProtect','marketCategories','townScroll','priceSearch','boxEntry','smithEntry'].includes(key)) runPageRouter();
         if (key === 'mktUpperFold') syncMktMount();
       };
     }
@@ -6951,7 +6970,7 @@
     if (group.nextElementSibling !== bar) group.after(bar);
   }
 
-  const hasActiveOperation = () => warehouseMailBusy || !!supplySession || cartShortcutBusy || whBoxOpenBusy || partyMoveActive !== null;
+  const hasActiveOperation = () => equipBusy || warehouseMailBusy || !!supplySession || cartShortcutBusy || whBoxOpenBusy || partyMoveActive !== null;
   const isActiveWindow = () => hasActiveOperation() ||
     (!document.hidden && (document.hasFocus() || performance.now() - lastInteractionAt <= TIMING.recentInteraction));
 
@@ -7039,6 +7058,7 @@
   let lastRouterAt = 0;
   function runPageRouter() {
     lastRouterAt = Date.now();
+    readFiberForUi(refreshEquipButtons);
     refreshNativeWarehouseIfNeeded();
     readFiberForUi(refreshRareHelper);
     const refreshAnnotations = !document.hidden || hasActiveOperation();
@@ -8838,6 +8858,168 @@
     body.append(filterRow, actionRow, status);
     panel.append(summary, body);
     field.querySelector(':scope > legend').after(panel);
+  }
+  let equipEngine, equipLoading = false, equipRetryAt = 0, equipBusy = false;
+  const equipSelector = '[data-roi-equip]';
+  let confirmedEquip = null;
+  function effectiveEquipment(native) {
+    if (!confirmedEquip || (state.activeCharId && confirmedEquip.actor !== state.activeCharId) || confirmedEquip.epoch !== refineIdentityEpoch) {
+      confirmedEquip = null;
+      return native;
+    }
+    const equipment = {...native};
+    for (const [slot, change] of confirmedEquip.slots) {
+      if (native[slot] !== change.before) confirmedEquip.slots.delete(slot);
+      else if (change.after == null) delete equipment[slot];
+      else equipment[slot] = change.after;
+    }
+    if (!confirmedEquip.slots.size) confirmedEquip = null;
+    return equipment;
+  }
+  function equipPlans(s, uid, rowDef) {
+    if (!s?.equipment || s.activity === 'dead' || !Array.isArray(s.inventory)) return [];
+    const stack = s.inventory.find(it => it.uid === uid);
+    if (!stack || stack.broken || stack.unidentified) return [];
+    const def = rowDef || PACK_ITEMS_MAP?.get(stack.itemId);
+    const worn = Object.keys(s.equipment).find(slot => s.equipment[slot] === uid);
+    if (worn) return [{cmd:{type:'unequip',slot:worn},slot:worn,replaced:[]}];
+    if (def?.category !== 'equipment') return [];
+    const plans = [];
+    if (equipEngine) {
+      for (const hand of [undefined, 'left']) {
+        const result = equipEngine.ga(s.character,{items:s.inventory},{...s.equipment},uid,hand);
+        if (result.ok) plans.push({cmd:{type:'equip',uid,...(hand ? {hand} : {})},slot:result.slot,replaced:result.replaced});
+      }
+    } else {
+      const ch = s.character, slots = def.slots;
+      if (!Array.isArray(slots) || !slots.length || !Number.isFinite(ch.baseLv) ||
+          ch.baseLv < (def.equipLevel ?? 0) || !(def.jobs === 'all' || Array.isArray(def.jobs) && def.jobs.includes(ch.job))) return [];
+      let slot = slots[0];
+      if (slot === 'accessory1' || slot === 'accessory2')
+        slot = s.equipment.accessory1 && !s.equipment.accessory2 ? 'accessory2' : 'accessory1';
+      const twoHanded = type => ['2hSword','2hSpear','2hAxe','2hMace','2hStaff','bow','katar'].includes(type);
+      const replaced = new Set([s.equipment[slot]].filter(Boolean));
+      for (const [other, wornUid] of Object.entries(s.equipment)) {
+        if (!wornUid || other === slot) continue;
+        const wornItem = s.inventory.find(it=>it.uid===wornUid);
+        const wornDef = s.quickDefs?.get(wornItem?.itemId) || PACK_ITEMS_MAP?.get(wornItem?.itemId);
+        if (slot === 'weapon' && other === 'shield' && twoHanded(def.weaponType) ||
+            slot === 'shield' && other === 'weapon' && (!wornDef || twoHanded(wornDef.weaponType)) ||
+            slot.startsWith('head') && other.startsWith('head') && (!wornDef || wornDef.slots?.some(part=>slots.includes(part)))) replaced.add(wornUid);
+      }
+      plans.push({cmd:{type:'equip',uid},slot,replaced:[...replaced]});
+    }
+    const normal = plans[0];
+    if (normal?.slot === 'accessory1' && s.equipment.accessory1 && s.equipment.accessory2) {
+      plans.push({cmd:normal.cmd,slot:'accessory2',replaced:[s.equipment.accessory2],clear:'accessory2'});
+    }
+    return plans;
+  }
+  function refreshEquipButtons() {
+    const active = new Set();
+    const bag = state.quickEquip && !document.hidden && document.querySelector('input[aria-label="搜尋物品"]') && readBackpackContext();
+    if (bag && (!equipEngine || !PACK_ITEMS_MAP) && !equipLoading && Date.now() >= equipRetryAt) {
+      // 只載入已核對匯出介面的原生模組；改版時停用，避免誤判。
+      const link = document.querySelector('link[rel="modulepreload"][href="/assets/pet-CIHikMQy.js"]');
+      if (link || (!PACK_ITEMS_MAP && document.querySelector('link[rel="modulepreload"][href^="/assets/pack-"]'))) {
+        equipLoading = true;
+        equipRetryAt = Date.now() + 5000;
+        Promise.allSettled([link ? import(link.href) : null,Promise.resolve().then(loadLootPack)]).then(([result]) => {
+          const module = result.value || {};
+          if (typeof module.ga === 'function' && module.ma) equipEngine = module;
+          readFiberForUi(refreshEquipButtons);
+        }).finally(() => { equipLoading = false; });
+      }
+    }
+    const bagActor = bag && (snapshotCharacterId(bag.s) ||
+      (bag.s.character.name === state.activeCharName && state.activeCharId));
+    if (bag && bagActor && (!state.activeCharId || state.activeCharId === bagActor)) {
+      const quickDefs = new Map(bag.rows.filter(r=>r.def).map(r=>[r.st.itemId,r.def]));
+      const snapshot = {...bag.s,quickDefs, equipment:effectiveEquipment(bag.s.equipment || {})};
+      for (const {uid,row,st,def} of bag.rows) {
+        if (!st) continue;
+        const plans = equipPlans(snapshot,uid,def);
+        if (!plans.length) continue;
+        const host = bag.modern ? row : row.cells[0];
+        if (!host) continue;
+        const signature = JSON.stringify([refineIdentityEpoch,bagActor,uid,plans]);
+        let bar = host.querySelector(':scope > [data-roi-equip]');
+        if (bar?.dataset.roiEquip !== signature) {
+          bar?.remove();
+          bar = document.createElement('span');
+          bar.dataset.roiEquip = signature;
+          const epoch = refineIdentityEpoch, actor = bagActor;
+          const isCurrent = () => bar.isConnected && state.quickEquip && !document.hidden && epoch === refineIdentityEpoch && (!state.activeCharId || actor === state.activeCharId) &&
+            String(getReactFiber(row)?.key) === String(uid);
+          const add = (label,fn) => {
+            const b = element('span',label);
+            b.setAttribute('role','button'); b.tabIndex = 0;
+            b.className = 'roi-btn roi-btn-sm';
+            b.onkeydown = e => {
+              if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); if (!e.repeat) b.click(); }
+            };
+            b.onclick = e => { e.stopPropagation(); e.preventDefault(); if (isCurrent() && !hasActiveOperation()) fn(); };
+            bar.append(b);
+          };
+          const execute = async plan => {
+            equipBusy = true;
+            try {
+              const read = () => partyApiJson('/api/characters/'+actor+'?deferCatchup=1');
+              const remember = view => {
+                if (epoch !== refineIdentityEpoch || (state.activeCharId && actor !== state.activeCharId) || +view?.characterId !== actor ||
+                    !view.snapshot?.equipment || !Array.isArray(view.snapshot.inventory)) return false;
+                const native = readFiberForUi(() => readBackpackContext(true))?.s;
+                if (!native?.equipment || native.character.name !== bag.s.character.name) return false;
+                const slots = new Map();
+                const after = view.snapshot.equipment;
+                for (const slot of new Set([...Object.keys(native.equipment),...Object.keys(after)])) {
+                  if (native.equipment[slot] !== after[slot]) slots.set(slot,{before:native.equipment[slot],after:after[slot]});
+                }
+                confirmedEquip = {actor,epoch,slots};
+                return true;
+              };
+              const current = await read();
+              if (!isCurrent() || !remember(current) || !Number.isSafeInteger(current.commandRevision) ||
+                  current.snapshot.inventory.find(it=>it.uid===uid)?.itemId !== st.itemId ||
+                  !equipPlans({...current.snapshot,quickDefs},uid,def).some(p=>JSON.stringify(p)===JSON.stringify(plan))) return;
+              let revision = current.commandRevision;
+              if (plan.clear) {
+                const removed = await partyCommand(actor,{type:'unequip',slot:plan.clear},revision);
+                const view = removed.view;
+                remember(view);
+                if (!isCurrent() || +view?.characterId !== actor || !Number.isSafeInteger(view.commandRevision) ||
+                    !equipPlans({...view.snapshot,quickDefs},uid,def).some(p=>p.slot===plan.slot && !p.replaced.length)) throw Error('請核對已卸下的飾品與空位');
+                revision = view.commandRevision;
+              }
+              const result = await partyCommand(actor,plan.cmd,revision);
+              const confirmsAction = view => {
+                const equipment = view?.snapshot?.equipment;
+                if (!equipment) return false;
+                return plan.cmd.type === 'equip' ? equipment[plan.slot] === uid : equipment[plan.slot] !== uid;
+              };
+              if (epoch === refineIdentityEpoch && (!state.activeCharId || actor === state.activeCharId)) {
+                const view = confirmsAction(result?.view) ? result.view : await read();
+                if (!remember(view) || !confirmsAction(view)) throw Error('尚未確認最新穿戴狀態');
+              }
+            } catch (error) { if (epoch === refineIdentityEpoch) alert('快速穿脫已停止，請核對背包。'+error.message); }
+            finally { equipBusy = false; readFiberForUi(refreshEquipButtons); }
+          };
+          const verb = plans[0].cmd.type === 'equip' ? '裝備' : '卸下';
+          add(verb, () => {
+            if (bar.children.length > 1) { while (bar.children.length > 1) bar.lastChild.remove(); return; }
+            const p = plans[0];
+            if (plans.length === 1 && !p.replaced.some(id=>id !== snapshot.equipment[p.slot])) { void execute(p); return; }
+            for (const choice of plans) {
+              const names = choice.replaced.map(id=>(quickDefs.get(bag.s.inventory.find(it=>it.uid===id)?.itemId) || PACK_ITEMS_MAP?.get(bag.s.inventory.find(it=>it.uid===id)?.itemId))?.name || '#'+id);
+              add((equipEngine?.ma[choice.slot] || choice.slot)+(names.length?'・換下 '+names.join('、'): '・空位'),()=>void execute(choice));
+            }
+          });
+          host.prepend(bar);
+        }
+        active.add(bar);
+      }
+    }
+    for (const bar of document.querySelectorAll(equipSelector)) if (!active.has(bar)) bar.remove();
   }
   // Keep refine level as part of mail identity, including when two stacks have the same name.
   function mailSpec(item) {
