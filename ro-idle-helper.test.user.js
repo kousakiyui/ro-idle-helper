@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.6.5.8
+// @version      3.6.7.1
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -4957,11 +4957,13 @@
     <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;">
       <input type="search" id="roi-mkt-q" class="roi-input" aria-label="篩選已載入的商品或插卡" placeholder="搜尋商品或插卡名稱">
       <select id="roi-mkt-sort" class="roi-select" aria-label="商品排序"><option value="asc">價格低到高</option><option value="desc">價格高到低</option><option value="name">名稱</option></select>
+      <label class="roi-chip"><input type="checkbox" id="roi-mkt-all"> 全市場（每輪完成 15 秒後更新）</label>
       <label class="roi-chip"><input type="checkbox" id="roi-mkt-min" checked> 同規格最低</label>
       <label class="roi-chip"><input type="checkbox" id="roi-mkt-favorites"> 只看收藏</label>
     </div>
     <div role="group" aria-label="商品分區" id="roi-mkt-tabs" style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;"></div>
     <label id="roi-mkt-sub-wrap" style="display:inline-flex;align-items:center;gap:6px;margin-bottom:6px;font-size:12px;" hidden>細分類 <select id="roi-mkt-sub" class="roi-select"></select></label>
+    <div id="roi-mkt-scan-status"></div>
     <div id="roi-mkt-status" class="roi-status" data-tone="info" style="margin-bottom:6px;">目前城鎮攤位快照｜指到裝備可看精煉加成與插卡詳情，點 🔍 可切回原生購買</div>
     <div id="roi-mkt-rows" style="max-height:60vh;overflow:auto;border:1px solid var(--roi-edge);border-radius:var(--roi-radius-sm);background:var(--roi-surface);color:var(--roi-text);"></div>
   `;
@@ -4988,6 +4990,141 @@
   marketQuery.oninput = renderMkt;
   marketSort.onchange = marketSub.onchange = renderMkt;
   for (const checkbox of mktPanel.querySelectorAll('input[type="checkbox"]')) checkbox.onchange = renderMkt;
+
+  const allMarket = mktPanel.querySelector('#roi-mkt-all');
+  const scanStatus = mktPanel.querySelector('#roi-mkt-scan-status');
+  let marketSnapshot = null, scanController = null, scanTimer = 0, scanRetryAt = 0;
+  let lastScanComplete = false;
+  let marketPage = 0, marketFilterKey = '';
+  const scanVisible = () => allMarket.checked && !document.hidden && mktPanel.isConnected && !mktPanel.hidden;
+
+  function stopMarketScan() {
+    clearTimeout(scanTimer);
+    scanTimer = 0;
+    scanController?.abort();
+    scanController = null;
+  }
+
+  function scheduleMarketScan(delay = 0) {
+    if (!scanVisible() || scanController || scanTimer) return;
+    scanTimer = setTimeout(() => {
+      scanTimer = 0;
+      if (scanVisible()) void scanMarket();
+    }, Math.max(delay, scanRetryAt - Date.now()));
+  }
+
+  async function scanMarket() {
+    const controller = new AbortController();
+    scanController = controller;
+    const signal = controller.signal;
+    const offers = new Map();
+    const capped = new Set();
+    let delay = 15000, requests = 0;
+    async function readPage(params, city = '') {
+      signal.throwIfAborted();
+      if (requests++) await sleep(250);
+      signal.throwIfAborted();
+      const response = await pollFetch('/api/vending?' + new URLSearchParams(params), {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]), cache: 'no-store', credentials: 'same-origin'
+      });
+      if (!response.ok) {
+        if (response.status === 429) {
+          const retry = response.headers.get('Retry-After');
+          const ms = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+          scanRetryAt = Date.now() + Math.max(60000, Number.isFinite(ms) ? ms : 0);
+        }
+        throw Error('HTTP ' + response.status);
+      }
+      const page = await response.json();
+      signal.throwIfAborted();
+      if (!Array.isArray(page?.shops)) throw Error('攤位資料格式異常');
+      let count = 0;
+      for (const shop of page.shops) {
+        if (!Array.isArray(shop?.items) || shop.vendorId == null) throw Error('攤位資料不完整');
+        count += shop.items.length;
+        const mapId = shop.mapId || city;
+        if (!city && !capped.has(mapId)) continue;
+        for (const item of shop.items) {
+          if (item?.cartUid == null || !Number.isSafeInteger(item.price) || item.price <= 0 ||
+              !Number.isSafeInteger(item.qty) || item.qty <= 0) throw Error('掛牌資料不完整');
+          offers.set(shop.vendorId + '|' + item.cartUid, {vendorId:shop.vendorId, vendorName:shop.vendorName, mapId, items:[item]});
+        }
+      }
+      return {page, count};
+    }
+    try {
+      const pack = await Promise.resolve().then(loadLootPack).catch(() => null);
+      const cities = new Set(Object.keys(TOWN_NAMES));
+      for (const map of pack?.maps?.values() || []) if (map.type === 'town') cities.add(map.id);
+      for (const city of cities) {
+        signal.throwIfAborted();
+        scanStatus.textContent = '掃描中：' + (TOWN_NAMES[city] || city);
+        const {page} = await readPage({mapId:city}, city);
+        if (page.truncated || page.total > page.shops.length) capped.add(city);
+      }
+      let partial = false;
+      if (capped.size) {
+        const kinds = [...(findTownSearchUI()?.form.querySelector('select[aria-label="種類"]')?.options || [])]
+          .map(option => option.value).filter(Boolean);
+        if (!kinds.length) kinds.push('card','weapon','armor','accessory','consumable','ammo','material','pet','etc');
+        for (const kind of new Set(kinds)) {
+          let offset = 0;
+          for (;;) {
+            scanStatus.textContent = '正在補查跨城商品，第 ' + (offset + 1) + ' 筆起';
+            const {page,count} = await readPage(offset ? {kind,offset} : {kind});
+            offset += count;
+            if (!page.truncated || offset >= page.total) break;
+            if (!count || !Number.isSafeInteger(page.maxDepth) || offset >= page.maxDepth) { partial = true; break; }
+          }
+        }
+      }
+      signal.throwIfAborted();
+      const seen = Date.now();
+      const rows = parseShopData(offers.values(), '', null, seen, 'scan');
+      const next = new Map();
+      let added = 0, repriced = 0;
+      for (const row of rows) {
+        const old = marketSnapshot?.get(row.key);
+        if (!old) added++;
+        else if (old.price !== row.price) repriced++;
+        row.changeTag = old && old.price !== row.price ? ' (原 ' + old.price.toLocaleString() + ')' : '';
+        next.set(row.key,row);
+      }
+      const changes = marketSnapshot && lastScanComplete && !partial
+        ? ' · 新增 ' + added + '、下架 ' + (marketSnapshot.size - next.size + added) + '、改價 ' + repriced
+        : '';
+      lastScanComplete = !partial;
+      marketSnapshot = next;
+      scanStatus.textContent = (partial ? '部分結果（官方查詢上限）' : '已掃描 ' + cities.size + ' 個城鎮') +
+        ' · ' + next.size + ' 筆掛牌 · ' + new Date(seen).toLocaleTimeString() + changes;
+      renderMkt();
+    } catch (err) {
+      if (!signal.aborted) {
+        delay = 60000;
+        scanStatus.textContent = '更新未完成（' + err.message + '），稍後重試。' + (marketSnapshot ? '顯示上次結果。' : '');
+      }
+    } finally {
+      if (scanController === controller) {
+        scanController = null;
+        scheduleMarketScan(delay);
+      }
+    }
+  }
+
+  allMarket.onchange = () => {
+    stopMarketScan();
+    marketPage = 0;
+    if (allMarket.checked) {
+      mktPanel.querySelector('#roi-mkt-min').checked = false;
+      scanStatus.textContent = '等待更新';
+      scheduleMarketScan();
+    } else scanStatus.textContent = '';
+    renderMkt();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopMarketScan();
+    else scheduleMarketScan();
+  });
 
   // 讀取官方已提交的搜尋結果。換關鍵字及載入更多都會產生新的結果物件。
   function nativeMarketResult(field) {
@@ -5050,9 +5187,11 @@
         const key = `${s.vendorId}|${i.cartUid}|${i.itemId}|${spec}`;
         const oldPrice = mktPrevPrices.get(key);
         const changeTag = oldPrice === undefined ? '' : oldPrice !== i.price ? ` (原 ${oldPrice.toLocaleString()})` : '';
-        mktPrevPrices.delete(key);
-        mktPrevPrices.set(key, i.price);
-        if (mktPrevPrices.size > 20000) mktPrevPrices.delete(mktPrevPrices.keys().next().value);
+        if (srcType !== 'scan') {
+          mktPrevPrices.delete(key);
+          mktPrevPrices.set(key, i.price);
+          if (mktPrevPrices.size > 20000) mktPrevPrices.delete(mktPrevPrices.keys().next().value);
+        }
         out.push({
           id: i.itemId, refine: i.refine || 0, slots, cards, cNames, base, name: full, lower: full.toLowerCase(),
           cat, sub, price: i.price, qty: i.qty, seller: clean(s.vendorName) || `#${s.vendorId}`,
@@ -5084,9 +5223,9 @@
 
   function renderMkt() {
     if (mktPanel.hidden) return;
-    mktKeyMap = lastNativeResult ? mktCrossMap : new Map(mktListings.map(row => [row.key, row]));
+    mktKeyMap = allMarket.checked ? (marketSnapshot || new Map()) : lastNativeResult ? mktCrossMap : new Map(mktListings.map(row => [row.key, row]));
     let pool = [...mktKeyMap.values()];
-    mktPanel.querySelector('#roi-mkt-status').textContent = lastNativeResult
+    mktPanel.querySelector('#roi-mkt-status').textContent = allMarket.checked ? '' : lastNativeResult
       ? '官方跨城搜尋已載入 ' + pool.length + ' 筆掛牌' + (lastNativeResult.truncated ? '。可在原生搜尋載入更多。' : '')
       : '目前城鎮掛牌。可在原生跨城搜尋輸入條件後比較。';
     if (mktPanel.querySelector('#roi-mkt-min').checked) {
@@ -5116,8 +5255,23 @@
         (!subs || marketSub.value === 'all' || row.sub === marketSub.value))
       .sort((a, b) => Number(mktFavs.has(b.id)) - Number(mktFavs.has(a.id)) ||
         (order === 'name' ? marketCollator.compare(a.name, b.name) : order === 'desc' ? b.price - a.price : a.price - b.price));
-    if (shown.length > 120) mktPanel.querySelector('#roi-mkt-status').append(' 比價顯示前 120 筆，可縮小搜尋範圍。');
-    const rows = shown.slice(0, 120).map((r) => {
+    const filterKey = JSON.stringify([allMarket.checked,query,marketCategory,marketSub.value,order,onlyFavorites,mktPanel.querySelector('#roi-mkt-min').checked]);
+    if (filterKey !== marketFilterKey) marketPage = 0;
+    marketFilterKey = filterKey;
+    const pages = Math.ceil(shown.length / 120);
+    marketPage = Math.max(0, Math.min(marketPage, pages - 1));
+    if (pages > 1) {
+      const status = mktPanel.querySelector('#roi-mkt-status');
+      for (const [step,label] of [[-1,'上一頁'],[1,'下一頁']]) {
+        const button = element('button',label);
+        button.type = 'button';
+        button.disabled = marketPage + step < 0 || marketPage + step >= pages;
+        button.onclick = () => { marketPage += step; renderMkt(); mktRowsBox.scrollTop = 0; };
+        status.append(button);
+      }
+      status.append(' 第 ' + (marketPage + 1) + ' / ' + pages + ' 頁，共 ' + shown.length + ' 筆');
+    }
+    const rows = shown.slice(marketPage * 120, (marketPage + 1) * 120).map((r) => {
       const age = Math.floor((Date.now() - r.seen) / 60000);
       const src = r.source === 'cross' ? `·搜尋${age < 1 ? '剛剛' : age + '分前'}` : '';
       const row = element('div');
@@ -5356,6 +5510,7 @@
     const cf = findCityVendingFieldset();
     const host = cf || searchField;
     if (!host || state.marketCategories === false) {
+      stopMarketScan();
       mktSwitch.remove();
       mktPanel.hidden = true;
       mktPanel.remove();
@@ -5366,6 +5521,7 @@
     if (mktPanel.previousElementSibling !== host) host.after(mktPanel);
     const opening = mktView && mktPanel.hidden;
     mktPanel.hidden = !mktView;
+    if (scanVisible()) scheduleMarketScan(); else stopMarketScan();
     if (mktView && cf) cf.setAttribute('data-roi-browse-hidden', '');
     else cf?.removeAttribute('data-roi-browse-hidden');
     const leg = mktView ? mktPanel.querySelector('#roi-mkt-leg') : [...host.children].find((e) => e.tagName === 'LEGEND');
@@ -5817,7 +5973,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.5.8 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.7.1 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
