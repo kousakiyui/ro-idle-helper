@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手
 // @namespace    local.ro-idle.warehouse-helper
-// @version      3.6.7.4
+// @version      3.6.8
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -1200,10 +1200,22 @@
         const isDetail = /^\/api\/characters\/\d+$/.test(path);
         const request = isDetail ? ++detailRequest : 0;
         const method = String(args[1]?.method || args[0]?.method || 'GET').toUpperCase();
+        const storageAttempt = path === '/api/storage' && method === 'GET' && !warehouseRefreshAttempt?.claimed
+          ? warehouseRefreshAttempt : null;
+        if (storageAttempt) storageAttempt.claimed = true;
         pageNet.inFlight++;
         let res;
         try { res = await origFetch.apply(this, args); }
         finally {
+          if (storageAttempt) {
+            if (!res?.ok) finishWarehouseRefresh(storageAttempt, false);
+            else {
+              try {
+                res.clone().json().then(body => finishWarehouseRefresh(storageAttempt, Array.isArray(body?.storage?.items)),
+                  () => finishWarehouseRefresh(storageAttempt, false));
+              } catch { finishWarehouseRefresh(storageAttempt, false); }
+            }
+          }
           pageNet.inFlight--; pageNet.settled++;
           try { pageNet.events.dispatchEvent(new CustomEvent('settled', { detail: { path, method, status: res?.status ?? 0 } })); } catch {}
         }
@@ -1685,9 +1697,32 @@
 
   // 背景指令直接呼叫 API；遊戲另有自己的倉庫快取，需由原生唯讀按鈕重讀。
   let pendingWarehouseRefresh = null;
+  let warehouseRefreshAttempt = null;
+  function finishWarehouseRefresh(attempt, confirmed) {
+    if (!attempt || attempt !== warehouseRefreshAttempt) return;
+    clearTimeout(attempt.timer);
+    warehouseRefreshAttempt = null;
+    const pending = pendingWarehouseRefresh;
+    if (!pending) return;
+    if (pending === attempt.pending && confirmed) {
+      pendingWarehouseRefresh = null;
+      return;
+    }
+    if (pending === attempt.pending && pending.attempts < 2) {
+      // 讓失敗的原生讀取結束後再試一次；切角、隱藏及面板狀態仍由同一入口檢核。
+      pending.retryAfter = Date.now() + 1000;
+      setTimeout(() => {
+        if (pendingWarehouseRefresh === pending) refreshNativeWarehouseIfNeeded();
+      }, 1000);
+    } else if (pending !== attempt.pending) queueMicrotask(refreshNativeWarehouseIfNeeded);
+  }
   function markWarehouseChanged(actor, epoch) {
     if (actor !== Number(state.activeCharId) || epoch !== refineIdentityEpoch) return;
-    pendingWarehouseRefresh = { actor, epoch };
+    if (warehouseRefreshAttempt && (warehouseRefreshAttempt.pending.actor !== actor || warehouseRefreshAttempt.pending.epoch !== epoch)) {
+      clearTimeout(warehouseRefreshAttempt.timer);
+      warehouseRefreshAttempt = null;
+    }
+    pendingWarehouseRefresh = { actor, epoch, attempts: 0, retryAfter: 0 };
     queueMicrotask(refreshNativeWarehouseIfNeeded);
   }
   function refreshNativeWarehouseIfNeeded() {
@@ -1697,7 +1732,8 @@
       pendingWarehouseRefresh = null;
       return;
     }
-    if (document.hidden || document.querySelector('dialog[open]')) return;
+    if (warehouseRefreshAttempt || pending.attempts >= 2 || Date.now() < pending.retryAfter ||
+        document.hidden || document.querySelector('dialog[open]')) return;
     const classic = [...document.querySelectorAll('fieldset > legend')].filter(legend =>
       /^倉庫(?:\s*[（(]|$)/.test(clean(legend.textContent))).map(legend => legend.parentElement);
     const grids = [...document.querySelectorAll('[role="group"][aria-label="倉庫"]')].map(grid => grid.parentElement);
@@ -1706,8 +1742,12 @@
         clean(button.textContent) === '重新整理' && visible(button) && !button.disabled &&
         [...button.parentElement.children].some(peer => peer.tagName === 'BUTTON' && /^(?:取出|領出)\s*\d+\s*項/.test(clean(peer.textContent))));
       if (!refresh) continue;
-      pendingWarehouseRefresh = null;
-      refresh.click();
+      pending.attempts++;
+      const attempt = { pending, timer: null, claimed: false };
+      warehouseRefreshAttempt = attempt;
+      attempt.timer = setTimeout(() => finishWarehouseRefresh(attempt, false), 15000);
+      try { refresh.click(); }
+      catch { finishWarehouseRefresh(attempt, false); }
       return;
     }
   }
@@ -6240,7 +6280,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.7.4</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.8</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
