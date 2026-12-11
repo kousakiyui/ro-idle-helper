@@ -75,8 +75,8 @@
       assistantMarketQueries.get(event.target).delete(input?.value.trim());
     }
   }, true);
-  async function triggerNativeTownSearch(rawName, visibleOnly = false) {
-    const baseName = clean(rawName).replace(/（.*?）|\(.*?\)/g, '').replace(/^\+\s*\d+\s*/, '').replace(/\s*\[\d+\]\s*$/, '').trim();
+  async function triggerNativeTownSearch(rawName, visibleOnly = false, specKey = null) {
+    const baseName = specKey ? clean(rawName) : clean(rawName).replace(/（.*?）|\(.*?\)/g, '').replace(/^\+\s*\d+\s*/, '').replace(/\s*\[\d+\]\s*$/, '').trim();
     if (!baseName) return;
     const epoch = typeof refineIdentityEpoch === 'number' ? refineIdentityEpoch : 0;
     const sequence = ++marketLookupSequence;
@@ -90,15 +90,16 @@
       target.input.dispatchEvent(new Event('input', { bubbles: true }));
       target.input.dispatchEvent(new Event('change', { bubbles: true }));
       for (let i = 0; i < 15; i++) {
-        await sleep(40);
+        if (i) await sleep(40); else await Promise.resolve();
         if (stale() || !target.button.isConnected || !target.input.isConnected) return;
         if (!target.button.disabled) {
           target.input.scrollIntoView({ block: 'nearest' });
           let names = assistantMarketQueries.get(target.form);
           if (!names) assistantMarketQueries.set(target.form, names = new Set());
           names.add(baseName);
+          wantedQuoteSpec = specKey;
           submittingLookup = true;
-          try { target.button.click(); } finally { submittingLookup = false; }
+          try { target.button.click(); } finally { submittingLookup = false; wantedQuoteSpec = null; }
           if (mktView && mktPanel.isConnected) target.form.after(returnToCatalog);
           return;
         }

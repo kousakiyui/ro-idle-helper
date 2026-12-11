@@ -8,7 +8,7 @@ const requests = [];
 Object.assign(w, {
   unsafeWindow: w,
   fetch: async url => { requests.push(String(url)); return { ok: false, status: 503 }; },
-  GM_getValue: (_, def) => def, GM_setValue() {}, GM_addValueChangeListener() {},
+  GM_getValue: (key, def) => key === "ro_lean_prefs_v091" ? {marketAutoScan:false} : def, GM_setValue() {}, GM_addValueChangeListener() {},
   ResizeObserver: class { observe() {} disconnect() {} },
   IntersectionObserver: class { observe() {} disconnect() {} }
 });
@@ -79,7 +79,7 @@ async function run() {
   console.log('PASS 分區與細分類、插卡搜尋、收藏交集、價格排序及切換分類重設');
 
   if (d.querySelector('.roi-market-help')) {
-    assert.equal(d.querySelector('[data-roi-market-browser]').nextElementSibling, field);
+    assert.equal(d.querySelector('[data-roi-market-browser]').previousElementSibling, field);
     const nativeMode = d.querySelector('[data-roi-browse-switch] button:last-child');
     nativeMode.click();
     w.api.syncMktMount();
