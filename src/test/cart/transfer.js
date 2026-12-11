@@ -94,7 +94,7 @@
   document.addEventListener('click', (event) => {
     if (state.cartShortcut === false || event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof Element) || target.closest('[data-roi-equip]')) return;
     const modern = target.closest('[role="listbox"][aria-label="道具"] [role="option"], [role="group"][aria-label="道具"] button[aria-selected]');
     const tabPanel = modern?.closest('[role="tabpanel"][aria-label="道具"]');
     const classic = target.closest('table.xp-table tbody tr');

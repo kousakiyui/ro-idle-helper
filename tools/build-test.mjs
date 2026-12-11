@@ -26,6 +26,7 @@ const sourceFiles = [
   'router.js',
   'mvp.js',
   'items/craft.js',
+  'items/equip.js',
   'items/mail.js',
   'items/menu.js',
   '99-boot.js',

@@ -1,5 +1,5 @@
 
-  const hasActiveOperation = () => warehouseMailBusy || !!supplySession || cartShortcutBusy || whBoxOpenBusy || partyMoveActive !== null;
+  const hasActiveOperation = () => equipBusy || warehouseMailBusy || !!supplySession || cartShortcutBusy || whBoxOpenBusy || partyMoveActive !== null;
   const isActiveWindow = () => hasActiveOperation() ||
     (!document.hidden && (document.hasFocus() || performance.now() - lastInteractionAt <= TIMING.recentInteraction));
 
@@ -87,6 +87,7 @@
   let lastRouterAt = 0;
   function runPageRouter() {
     lastRouterAt = Date.now();
+    readFiberForUi(refreshEquipButtons);
     refreshNativeWarehouseIfNeeded();
     readFiberForUi(refreshRareHelper);
     const refreshAnnotations = !document.hidden || hasActiveOperation();
