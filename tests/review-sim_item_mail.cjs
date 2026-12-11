@@ -94,24 +94,41 @@ async function verifyWarehouseRefresh(){
   try {
     const code=source.slice(source.indexOf('  let pendingWarehouseRefresh'),source.indexOf('  let whSearchBusy'));
     Object.assign(w,{state:{activeCharId:1},refineIdentityEpoch:4,visible:b=>b.isConnected,clean:v=>v.trim()});
-    w.eval(code+';window.changed=markWarehouseChanged;window.route=refreshNativeWarehouseIfNeeded;');
-    let updates=0;
+    const hook=source.slice(source.indexOf('  const pollFetch ='),source.indexOf('  const charPollKey'));
+    const command=source.slice(source.indexOf('  async function partyCommand('),source.indexOf('  function partySelectedMap'));
+    const timers=new Map(), reads=[], writes=[];
+    let now=0,seq=0;
+    w.Date.now=()=>now;
+    w.setTimeout=(fn,delay)=>{timers.set(++seq,{fn,delay});return seq;};
+    w.clearTimeout=id=>timers.delete(id);
+    function tick(delay){
+      now+=delay;
+      for(const [id,timer] of [...timers])if(timer.delay===delay){timers.delete(id);timer.fn();}
+    }
+    Object.assign(w,{page:w,fetch:()=>new Promise(resolve=>reads.push(resolve)),
+      partyCommandId:()=>1,partyApiJson:async(path,opts)=>{writes.push(JSON.parse(opts.body).command.type);return {ok:true};}});
+    w.eval(code+hook+command+';window.withdraw=()=>partyCommand(1,{type:"storageWithdraw"},1);window.route=refreshNativeWarehouseIfNeeded;');
+    const settle=async(status,payload)=>{reads.shift()({status,ok:status===200,clone:()=>({json:async()=>payload})});await new Promise(setImmediate);};
     d.querySelector('#other').onclick=()=>assert.fail('不可刷新其他面板');
     for(const modern of [false,true]){
       const panel=d.createElement(modern?'div':'fieldset');
       panel.innerHTML=(modern?'<div role="group" aria-label="倉庫"></div>':'<legend>倉庫（3 格）</legend>')+
         '<div><button>取出 0 項</button><button>重新整理</button></div>';
       d.body.append(panel);
-      panel.lastChild.lastChild.onclick=()=>updates++;
+      panel.lastChild.lastChild.onclick=()=>void w.fetch('/api/storage');
       const dialog=d.createElement('dialog');dialog.open=true;d.body.append(dialog);
-      const before=updates;
-      w.changed(1,4);w.changed(1,4);await Promise.resolve();
-      assert.equal(updates,before);
-      dialog.remove();w.route();w.route();
-      assert.equal(updates,before+1);
-      w.changed(1,4);w.refineIdentityEpoch++;await Promise.resolve();
-      assert.equal(updates,before+1);
-      w.refineIdentityEpoch=4;panel.remove();
+      writes.length=0;
+      await w.withdraw();assert.equal(reads.length,0);
+      dialog.remove();w.route();w.route();assert.equal(reads.length,1);
+      await settle(modern?200:503,{});w.route();assert.equal(reads.length,0);
+      tick(1000);w.route();assert.equal(reads.length,1);
+      await settle(200,{storage:{items:[]}});tick(15000);w.route();
+      assert.equal(reads.length,0);assert.deepEqual(writes,['storageWithdraw']);
+      await w.withdraw();await settle(503,{});tick(1000);await settle(503,{});
+      tick(1000);w.route();assert.equal(reads.length,0,'第二次失敗應停止自動重試');
+      await w.withdraw();await settle(503,{});w.refineIdentityEpoch++;tick(1000);
+      assert.equal(reads.length,0,'切角後不重試');
+      panel.remove();
     }
   }finally{w.close();}
 }

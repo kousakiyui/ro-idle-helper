@@ -116,10 +116,22 @@
         const isDetail = /^\/api\/characters\/\d+$/.test(path);
         const request = isDetail ? ++detailRequest : 0;
         const method = String(args[1]?.method || args[0]?.method || 'GET').toUpperCase();
+        const storageAttempt = path === '/api/storage' && method === 'GET' && !warehouseRefreshAttempt?.claimed
+          ? warehouseRefreshAttempt : null;
+        if (storageAttempt) storageAttempt.claimed = true;
         pageNet.inFlight++;
         let res;
         try { res = await origFetch.apply(this, args); }
         finally {
+          if (storageAttempt) {
+            if (!res?.ok) finishWarehouseRefresh(storageAttempt, false);
+            else {
+              try {
+                res.clone().json().then(body => finishWarehouseRefresh(storageAttempt, Array.isArray(body?.storage?.items)),
+                  () => finishWarehouseRefresh(storageAttempt, false));
+              } catch { finishWarehouseRefresh(storageAttempt, false); }
+            }
+          }
           pageNet.inFlight--; pageNet.settled++;
           try { pageNet.events.dispatchEvent(new CustomEvent('settled', { detail: { path, method, status: res?.status ?? 0 } })); } catch {}
         }

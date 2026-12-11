@@ -208,9 +208,32 @@
 
   // 背景指令直接呼叫 API；遊戲另有自己的倉庫快取，需由原生唯讀按鈕重讀。
   let pendingWarehouseRefresh = null;
+  let warehouseRefreshAttempt = null;
+  function finishWarehouseRefresh(attempt, confirmed) {
+    if (!attempt || attempt !== warehouseRefreshAttempt) return;
+    clearTimeout(attempt.timer);
+    warehouseRefreshAttempt = null;
+    const pending = pendingWarehouseRefresh;
+    if (!pending) return;
+    if (pending === attempt.pending && confirmed) {
+      pendingWarehouseRefresh = null;
+      return;
+    }
+    if (pending === attempt.pending && pending.attempts < 2) {
+      // 讓失敗的原生讀取結束後再試一次；切角、隱藏及面板狀態仍由同一入口檢核。
+      pending.retryAfter = Date.now() + 1000;
+      setTimeout(() => {
+        if (pendingWarehouseRefresh === pending) refreshNativeWarehouseIfNeeded();
+      }, 1000);
+    } else if (pending !== attempt.pending) queueMicrotask(refreshNativeWarehouseIfNeeded);
+  }
   function markWarehouseChanged(actor, epoch) {
     if (actor !== Number(state.activeCharId) || epoch !== refineIdentityEpoch) return;
-    pendingWarehouseRefresh = { actor, epoch };
+    if (warehouseRefreshAttempt && (warehouseRefreshAttempt.pending.actor !== actor || warehouseRefreshAttempt.pending.epoch !== epoch)) {
+      clearTimeout(warehouseRefreshAttempt.timer);
+      warehouseRefreshAttempt = null;
+    }
+    pendingWarehouseRefresh = { actor, epoch, attempts: 0, retryAfter: 0 };
     queueMicrotask(refreshNativeWarehouseIfNeeded);
   }
   function refreshNativeWarehouseIfNeeded() {
@@ -220,7 +243,8 @@
       pendingWarehouseRefresh = null;
       return;
     }
-    if (document.hidden || document.querySelector('dialog[open]')) return;
+    if (warehouseRefreshAttempt || pending.attempts >= 2 || Date.now() < pending.retryAfter ||
+        document.hidden || document.querySelector('dialog[open]')) return;
     const classic = [...document.querySelectorAll('fieldset > legend')].filter(legend =>
       /^倉庫(?:\s*[（(]|$)/.test(clean(legend.textContent))).map(legend => legend.parentElement);
     const grids = [...document.querySelectorAll('[role="group"][aria-label="倉庫"]')].map(grid => grid.parentElement);
@@ -229,8 +253,12 @@
         clean(button.textContent) === '重新整理' && visible(button) && !button.disabled &&
         [...button.parentElement.children].some(peer => peer.tagName === 'BUTTON' && /^(?:取出|領出)\s*\d+\s*項/.test(clean(peer.textContent))));
       if (!refresh) continue;
-      pendingWarehouseRefresh = null;
-      refresh.click();
+      pending.attempts++;
+      const attempt = { pending, timer: null, claimed: false };
+      warehouseRefreshAttempt = attempt;
+      attempt.timer = setTimeout(() => finishWarehouseRefresh(attempt, false), 15000);
+      try { refresh.click(); }
+      catch { finishWarehouseRefresh(attempt, false); }
       return;
     }
   }
