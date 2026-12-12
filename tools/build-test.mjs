@@ -21,6 +21,7 @@ const sourceFiles = [
   'refine/supply.js',
   'refine/controls.js',
   'cart/transfer.js',
+  'market/history.js',
   'market.js',
   'hud.js',
   'party-move.js',

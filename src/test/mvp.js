@@ -659,11 +659,10 @@
       }
 
       @media (max-width: 560px) {
-        #roi-helper-mvp-panel .toolbar { flex-direction: column; align-items: stretch; }
-        #roi-helper-mvp-panel .filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-        #roi-helper-mvp-panel .filters::-webkit-scrollbar { display: none; }
-        #roi-helper-mvp-panel .filter-chip { flex-shrink: 0; }
-        #roi-helper-mvp-panel .search-wrap { max-width: none; }
+        #roi-helper-mvp-panel .toolbar { flex-flow: column nowrap; align-items: stretch; padding:7px 8px; gap:6px; }
+        #roi-helper-mvp-panel .filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(72px,1fr)); gap:3px; }
+        #roi-helper-mvp-panel .filter-chip { justify-content:center; padding:4px 1px; gap:3px; }
+        #roi-helper-mvp-panel .search-wrap { flex:none; min-width:0; max-width:none; }
         #roi-helper-mvp-panel .map-top { flex-wrap: wrap; }
       }
     `);
@@ -1444,6 +1443,8 @@
     }
 
     const positionPanel = draggable(panel, header);
+    // 編排行數、篩選結果改變高度時，也要限制已拖曳的位置。
+    if (typeof ResizeObserver === 'function') new ResizeObserver(positionPanel).observe(panel);
     function openRadar() {
       if (isRadarOpen()) return;
       void refreshServerRecords();

@@ -431,7 +431,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.8.6 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.8.7 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -553,6 +553,8 @@
           <details class="ro-box roi-disclosure" data-ro-section="market"><summary>攤位與查價</summary>
             <label><input type="checkbox" data-ro-pref="marketCategories"> 顯示商品分類與比價</label>
             <label><input type="checkbox" data-ro-pref="marketAutoScan"> 進入市集自動掃描全市場</label>
+            <label><input type="checkbox" data-ro-pref="marketHistory"> 記錄同規格最低掛牌價（本機 7 天）</label>
+            <button type="button" class="roi-btn roi-btn-sm" data-clear-market-history>清除本機價格歷史</button>
             <label><input type="checkbox" data-ro-pref="marketQuickBuy"> 搜尋結果逐筆快速購買（核對品項與數量）</label>
             <label><input type="checkbox" data-ro-pref="townScroll"> 跨城查價結果超過五筆時捲動</label>
             <label><input type="checkbox" data-ro-pref="priceSearch"> 攤位價格旁顯示查價按鈕</label>
@@ -772,6 +774,14 @@
         syncHudSettings(true);
     });
     const settingsStatus = settings.querySelector('#c-settings-status');
+    settings.querySelector('[data-clear-market-history]').onclick = () => {
+      if (!confirm('確定清除這個瀏覽器的市場價格歷史？收藏與保護設定會保留。')) return;
+      try {
+        marketHistory.clear();
+        renderMarketHistory();
+        settingsStatus.textContent = '已清除市場價格歷史';
+      } catch { settingsStatus.textContent = '瀏覽器未允許清除本機價格歷史'; }
+    };
     const bossFilter = hud.querySelector('#u-mvp-boss');
     bossFilter.onchange = () => renderMvpHistory(true);
     for (const input of settings.querySelectorAll('[data-ro-metric-pref]')) {
@@ -832,6 +842,7 @@
           if (state.moneyColor) alignAndColorizeNativeMarkets();
         }
         if (key === 'whProtectPins') refreshWarehouse();
+        if (key === 'marketHistory') { renderMarketHistory(); renderMkt(); }
         if (key === 'whAutoEquipCard') refreshWarehouse(true);
         if (key === 'boxDeposit') {
           const original = document.querySelector('[data-box-autodeposit]');

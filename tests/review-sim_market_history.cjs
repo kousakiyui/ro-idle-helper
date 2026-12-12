@@ -1,0 +1,141 @@
+const fs=require('node:fs');
+const assert=require('node:assert/strict');
+const {JSDOM}=require('jsdom');
+const dom=new JSDOM('<fieldset><legend>搜尋所有城鎮的攤位</legend><form><input><button>搜尋</button></form></fieldset>',
+  {url:'https://ro-idle.app/',runScripts:'outside-only',pretendToBeVisual:true});
+const w=dom.window,d=w.document;
+let partial=false, deny=false, malformed=false, inventory=false, price=500, additions=false;
+const calls=[],errors=[],observers=[];
+w.addEventListener('error',e=>errors.push(e.message));
+const listing=(itemId,cartUid,name,price,options={})=>({itemId,cartUid,name,price,qty:1,...options});
+const shops=()=>{
+  const items=Array.from({length:115},(_,i)=>listing(501+i,i+1,'基本道具'+i,10+i));
+  items.push(listing(1101,116,'短劍',price,{slots:1,refine:3,cards:[4001]}),
+    listing(1101,117,'短劍',800,{slots:1,refine:3,cards:[4001],qty:inventory?2:1}),
+    listing(1101,118,'短劍',300,{slots:1,refine:3,cards:[4002]}),
+    listing(1101,119,'短劍',150,{slots:1,refine:4,cards:[4001]}),
+    listing(1101,120,'短劍',999,{slots:1,refine:3,cards:[4001],forged:{element:'fire'}}));
+  if(additions) items[0]=listing(909,210,'新商品',1);
+  if(malformed) items[0].price=-1;
+  return [{vendorId:8,vendorName:'攤主',mapId:'geffen',items}];
+};
+w.MutationObserver=class extends w.MutationObserver {constructor(cb){super(cb);observers.push(this);}};
+Object.assign(w,{unsafeWindow:w,AbortController,AbortSignal,GM_getValue:(_,v)=>v,GM_setValue(){},GM_addValueChangeListener(){},
+  ResizeObserver:class{observe(){}disconnect(){}},IntersectionObserver:class{observe(){}unobserve(){}disconnect(){}},
+  fetch:async url=>{
+    const q=new URL(String(url),w.location).searchParams;
+    if(!String(url).includes('/api/vending?')) return {ok:true,text:async()=>'{}',json:async()=>({})};
+    calls.push(String(url));
+    if(deny) return {ok:false,status:429,headers:new Headers({'Retry-After':'120'})};
+    let data={shops:[]};
+    if(q.get('mapId')==='geffen') data={shops:shops(),truncated:partial};
+    if(partial && q.get('kind')==='weapon')data={shops:shops(),truncated:true,maxDepth:120,total:300};
+    return {ok:true,json:async()=>data};
+  }});
+const src=fs.readFileSync(process.argv[2],'utf8');
+w.eval(src.replace(/\}\)\(\);\s*$/, 'window.t={state,syncMktMount,scanMarket,stopMarketScan,marketHistory,createMarketHistory,renderMkt,get rows(){return marketSnapshot;}};})();'));
+const t=w.t;
+const get=sel=>d.querySelector(sel);
+const rows=()=>[...d.querySelectorAll('.roi-mkt-row')];
+const byUid=id=>rows().find(r=>r.dataset.rkey.startsWith('8|'+id+'|'));
+const spec=id=>[...t.rows.values()].find(r=>r.key.startsWith('8|'+id+'|')).specKey;
+const scan=async()=>{t.stopMarketScan();await t.scanMarket();t.stopMarketScan();};
+const key=t.marketHistory.key;
+(async()=>{
+  t.syncMktMount();get('#roi-mkt-min').click();
+  await scan();
+  assert.equal(rows().length,120);
+  assert.ok(get('#roi-mkt-delta').disabled);
+  const initial=rows(), before=w.localStorage.getItem(key);
+  assert.ok(before && !before.includes('攤主'));
+  let removed=0,added=0;
+  const mutations=new w.MutationObserver(records=>{
+    for(const r of records){removed+=r.removedNodes.length;added+=r.addedNodes.length;}
+  });
+  mutations.observe(get('#roi-mkt-rows'),{childList:true});
+  await scan();
+  assert.ok(!get('#roi-mkt-delta').disabled);
+  assert.deepEqual([removed,added],[0,0]);
+  assert.ok(rows().every((row,i)=>row===initial[i]));
+  assert.equal(w.localStorage.getItem(key),before);
+  get('#roi-mkt-rows').scrollTop=350;
+  const current=byUid(116);
+  current.querySelector('[data-act=history]').focus();
+  price=100;
+  await scan();
+  assert.equal(rows().filter(r=>!initial.includes(r)).length,1);
+  assert.deepEqual([removed,added],[1,1]);
+  assert.equal(d.activeElement,byUid(116).querySelector('[data-act=history]'));
+  assert.equal(get('#roi-mkt-rows').scrollTop,350);
+  const diffTag=get('#roi-mkt-scan-status').textContent;
+  assert.match(diffTag,/改價 1/);
+  console.log('PASS 市場增量 · 120 筆相同時零列變更，單項移位改價僅更換 1 列，保留捲動與焦點');
+  mutations.disconnect();
+  const first=spec(116);
+  assert.equal(spec(117),first);
+  for(const id of [118,119,120])assert.notEqual(spec(id),first);
+  const points=()=>Array.from(t.marketHistory.get(first),p=>p[1]);
+  assert.deepEqual(points(),[500,100]);
+  const requests=calls.length;
+  byUid(116).querySelector('[data-act=history]').click();
+  assert.equal(get('#roi-mkt-history').hidden,false);
+  assert.match(get('#roi-mkt-history').textContent,/低 100 \/ 高 500/);
+  const historyList=get('#roi-mkt-history ol');
+  t.renderMkt();
+  assert.equal(historyList,get('#roi-mkt-history ol'),'重新整理不應重建相同歷史清單');
+  assert.equal(calls.length,requests,'查看歷史不用請求');
+  get('#roi-mkt-delta').click();
+  assert.equal(rows().length,1);
+  assert.equal(rows()[0],byUid(116));
+  inventory=true;additions=true;
+  await scan();
+  assert.equal(rows().length,2);assert.ok(byUid(117)&&byUid(210));
+  assert.match(get('#roi-mkt-scan-status').textContent,/新增 1、下架 1、改價 0、庫存變動 1/);
+  get('#roi-mkt-delta').click();
+  price=400;partial=true;
+  const complete=w.localStorage.getItem(key);
+  await scan();
+  assert.match(get('#roi-mkt-scan-status').textContent,/保留上次完整/);
+  assert.equal(w.localStorage.getItem(key),complete);
+  assert.match(byUid(116).textContent,/100 Z/);
+  partial=false;malformed=true;
+  await scan();assert.match(get('#roi-mkt-scan-status').textContent,/未完成/);
+  assert.deepEqual(points(),[500,100]);malformed=false;
+  const pref=get('[data-ro-pref=marketHistory]');
+  pref.checked=false;pref.dispatchEvent(new w.Event('change'));
+  await scan();
+  assert.deepEqual(points(),[500,100]);assert.equal(get('[data-act=history]'),null);
+  assert.equal(get('#roi-mkt-history').hidden,true);
+  pref.checked=true;pref.dispatchEvent(new w.Event('change'));
+  await scan();
+  assert.deepEqual(points(),[500,100,400]);
+  price=200;deny=true;await scan();assert.deepEqual(points(),[500,100,400]);
+  console.log('PASS 同規格最低價、插卡／精煉／鍛造分離、增減與庫存篩選、部分掃描、格式錯誤與 429 不污染歷史');
+  const now=Date.now(),hour=3600000;
+  w.localStorage.setItem(key,'{bad json');
+  const h=t.createMarketHistory();
+  assert.equal(h.get(first).length,0);
+  const samples=[{specKey:first,price:1}];
+  for(let i=0;i<40;i++){samples[0].price=i+1;h.record(samples,now-39+i,new Set());}
+  assert.equal(h.get(first,now).length,32);
+  assert.equal(h.get(first,now)[0][1],9);
+  const h2=t.createMarketHistory();assert.equal(h2.get(first,now).length,32);
+  assert.equal(h2.get(first,now+168*hour).length,0);
+  h2.clear();
+  const many=Array.from({length:3000},(_,i)=>({specKey:(i+1)+'|[0,0,[]]',price:i+1}));
+  h2.record(many,now,new Set([3000]));
+  assert.equal(h2.get('3000|[0,0,[]]',now).length,1);
+  assert.ok(JSON.parse(w.localStorage.getItem(key)).length<=2000);
+  assert.ok(w.localStorage.getItem(key).length<=524288);
+  const original=w.Storage.prototype.setItem;
+  w.Storage.prototype.setItem=()=>{throw Error('quota exceeded');};
+  const h3=t.createMarketHistory();
+  h3.record([{specKey:first,price:10}],now,new Set([1101]));
+  assert.equal(h3.memoryOnly,true);assert.equal(h3.get(first,now)[0][1],10);
+  w.Storage.prototype.setItem=original;
+  w.confirm=()=>true;
+  get('[data-clear-market-history]').click();
+  assert.equal(w.localStorage.getItem(key),null);
+  assert.deepEqual(errors,[]);
+  console.log('PASS 歷史容量、7 日過期、上限汰換保留收藏、損毀資料、空間不足保留記憶體、設定停用與清除');
+})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{for(const o of observers)o.disconnect();w.close();});
