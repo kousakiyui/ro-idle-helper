@@ -51,22 +51,12 @@
   function mirrorTarget(input) {
     const selector = input.dataset.roMirror;
     if (selector === '#roi-mkt-favorites') return mktPanel.querySelector(selector);
-    if (selector.startsWith('[data-ro-rotation-target=')) return document.querySelector(selector);
     const controls = [...document.querySelectorAll(selector)];
     return controls.find(visible) || controls.find(el => !el.closest('[hidden]'));
   }
 
   function syncMirroredSettings(pane) {
     const rotationOptions = pane.querySelector('[data-ro-rotation-options]');
-    if (rotationOptions?.open && !rotationOptions.querySelector('label')) {
-      for (const target of document.querySelectorAll('[data-ro-rotation-target]')) {
-        const label = element('label'), input = document.createElement('input');
-        input.type = 'checkbox';
-        input.dataset.roMirror = '[data-ro-rotation-target="' + target.dataset.roRotationTarget + '"]';
-        label.append(input, target.parentElement.textContent);
-        rotationOptions.append(label);
-      }
-    }
     if (rotationOptions) rotationOptions.hidden = state.rotationEntry === false;
     const owner = pane.querySelector('[data-ro-refine-owner]');
     const caption = '目前角色：' + state.activeCharName + '（開啟背包後可調整）';
@@ -77,7 +67,7 @@
     for (const input of pane.querySelectorAll('[data-ro-mirror]')) {
       const original = mirrorTarget(input);
       const panel = original?.closest('[data-roi-supply]');
-      const unavailable = !original || original.disabled || (!original?.dataset.roRotationTarget && input.dataset.roMirror !== '#roi-mkt-favorites' && !!original.closest('[hidden]')) ||
+      const unavailable = !original || original.disabled || (input.dataset.roMirror !== '#roi-mkt-favorites' && !!original.closest('[hidden]')) ||
         !!panel && (panel.dataset.actor !== String(state.activeCharId) || !!supplySession);
       input.disabled = unavailable;
       if (input.tagName === 'SELECT') {
@@ -363,7 +353,7 @@
       [data-ro-metric-setting] label { flex:1; min-width:0; }
       #roi-char-filters { flex-wrap:wrap; margin-bottom:8px; font-size:11.5px; color:var(--roi-muted); }
       #pane-cfg > details { min-inline-size:0; margin:0 0 6px; }
-      #pane-cfg > details[open] > label, #pane-cfg [data-ro-rotation-options] label { margin-block:5px; }
+      #pane-cfg > details[open] > label { margin-block:5px; }
       #pane-cfg label:has([data-ro-mirror]:disabled) { opacity:.68; }
       #pane-cfg legend { color:var(--roi-title-text); font-weight:700; font-size:11.5px; padding:0 4px; }
       #pane-cfg label { display:flex; align-items:center; flex-wrap:wrap; gap:5px; font-size:11.5px; }
@@ -441,7 +431,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.8.5 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.8.6 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">
@@ -571,10 +561,10 @@
           <label>只看收藏 <input type="checkbox" data-ro-mirror="#roi-mkt-favorites"></label>
 </details>
           <details class="ro-box roi-disclosure" data-ro-section="mvp"><summary>MVP 與隊伍</summary>
-            <label><input type="checkbox" data-ro-pref="rotationEntry"> 顯示自動輪替工具</label><label><input type="checkbox" data-ro-pref="mvpBadge"> MVP 重生時段提示</label>
+            <label><input type="checkbox" data-ro-pref="rotationEntry"> 顯示原生地圖輪替助手</label><label><input type="checkbox" data-ro-pref="mvpBadge"> MVP 重生時段提示</label>
             <label><input type="checkbox" data-ro-pref="mvpMergeRoster"> 合併同帳號分身紀錄</label>
             <label><input type="checkbox" data-ro-pref="partyMoveEntry"> 顯示隊伍換圖工具</label>
-            <details data-ro-rotation-options><summary>輪替的 MVP 與地圖</summary></details>
+            <button type="button" class="roi-btn" data-ro-rotation-options>編排 MVP 地圖輪替</button>
 </details>
           <details class="ro-box roi-disclosure" data-ro-section="menu"><summary>物品右鍵與寄送</summary>
             <label><input type="checkbox" data-ro-pref="itemMenu"> 使用物品右鍵選單</label>
@@ -769,12 +759,12 @@
       try { section.open = sessionStorage.getItem(key) === '1'; } catch {}
       section.ontoggle = () => { try { sessionStorage.setItem(key, section.open ? '1' : '0'); } catch {} };
     }
-    settings.querySelector('[data-ro-rotation-options]').ontoggle = () => syncHudSettings(true);
+    settings.querySelector('[data-ro-rotation-options]').onclick = () => mvpRadar?.openRoute();
     settings.addEventListener('change', event => {
         const input = event.target.closest('[data-ro-mirror]');
         if (!input) return;
         const original = mirrorTarget(input);
-        if (original && !original.disabled && (original.dataset.roRotationTarget || input.dataset.roMirror === '#roi-mkt-favorites' || !original.closest('[hidden]')) &&
+        if (original && !original.disabled && (input.dataset.roMirror === '#roi-mkt-favorites' || !original.closest('[hidden]')) &&
             (!original.closest('[data-roi-supply]') || !supplySession && original.closest('[data-roi-supply]').dataset.actor === String(state.activeCharId))) {
           if (input.type === 'checkbox') { if (input.checked !== original.checked) original.click(); }
           else { original.value = input.value; original.dispatchEvent(new Event('change', { bubbles:true })); }

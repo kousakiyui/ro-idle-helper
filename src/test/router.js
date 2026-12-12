@@ -129,6 +129,7 @@
     )) readFiberForUi(mountSettingsTools);
     if (needs('bag')) readFiberForUi(mountSupplyControls);
     if (needs('settings')) readFiberForUi(syncPartyMoveBar);
+    if (needs('settings')) mvpRadar?.syncRoute?.();
     if ((needs('warehouse') || needs('bag')) && document.querySelector(favoriteFilterSelector)) readFiberForUi(refreshWarehouseFavorites);
     if (needs('warehouse') && legends.some((t) => /^倉庫/.test(t))) { readFiberForUi(refreshWarehouse); readFiberForUi(refreshWarehouseBoxOpener); }
     if (needs('market') && (legends.some((t) => /的攤位/.test(t)) || mktPanel.isConnected || townResultsTable)) readFiberForUi(syncMktMount);
@@ -161,7 +162,7 @@
     if (/^背包/.test(title)) return 'bag';
     if (/攤位|露天/.test(title) || el.closest('table.roi-market-table')) return 'market';
     if (/^製作/.test(title)) return 'craft';
-    if (/^(必撿稀有掉落|怪物控制|掛機設定|道具設定)/.test(title) || el.closest('[role="tabpanel"][aria-label="道具"]')) return 'settings';
+    if (/^(必撿稀有掉落|怪物控制|掛機設定|道具設定)|^[▼▶]?\s*地圖輪替$/.test(title) || el.closest('[role="tabpanel"][aria-label="道具"]')) return 'settings';
     if (textOnly && /^(角色$|地點與戰況$|戰鬥訊息$)/.test(title)) return 'status';
     if (textOnly && el.closest('.xp-sunken')) return 'items';
     return 'all';

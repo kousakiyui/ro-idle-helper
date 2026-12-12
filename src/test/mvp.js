@@ -320,37 +320,38 @@
         transition: transform .15s ease;
       }
       #roi-helper-mvp-panel .mvp-rotation[open] > summary::before { transform: rotate(90deg); }
-      #roi-helper-mvp-panel .mvp-rotation-list {
-        max-height: 24vh;
-        overflow: auto;
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-        gap: 4px 10px;
-        margin: 8px 0;
-        padding: 8px;
-        background: var(--roi-surface);
-        border: 1px solid var(--roi-edge-soft);
-        border-radius: var(--roi-radius-sm);
-        scrollbar-width: thin;
+      #roi-helper-mvp-panel .mvp-rotation[hidden], #roi-helper-mvp-panel button[hidden] { display:none; }
+      #roi-helper-mvp-panel .route-body {
+        display:grid; gap:7px; max-height:min(36vh,310px); overflow:auto; overscroll-behavior:contain; padding-top:6px;
       }
-      #roi-helper-mvp-panel .mvp-rotation-list label {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 2px 4px;
-        border-radius: 4px;
-        cursor: pointer;
+      #roi-helper-mvp-panel .mvp-rotation-list { list-style:none; margin:0; padding:0; display:grid; gap:3px; }
+      #roi-helper-mvp-panel .mvp-rotation-list:empty { display:none; }
+      #roi-helper-mvp-panel .mvp-rotation-list li {
+        display:flex; gap:6px; align-items:center; padding:4px 6px; background:var(--roi-surface); border-radius:5px;
       }
-      #roi-helper-mvp-panel .mvp-rotation-list label:hover {
-        background: var(--roi-hover);
+      #roi-helper-mvp-panel .mvp-rotation-list li > span { flex:1; min-width:0; overflow-wrap:anywhere; }
+      #roi-helper-mvp-panel .mvp-rotation-list li > small { max-width:6em; }
+      #roi-helper-mvp-panel .mvp-rotation-list button, #roi-helper-mvp-panel [data-route-map] { padding:3px 7px; white-space:nowrap; }
+      #roi-helper-mvp-panel [data-route-map][aria-pressed="true"], #roi-helper-mvp-panel [data-route-save] {
+        background:var(--roi-selected); border-color:var(--roi-frame); color:var(--roi-title-text);
       }
-      #roi-helper-mvp-panel .mvp-rotation-actions {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        flex-wrap: wrap;
+      #roi-helper-mvp-panel .route-body input[type="number"] {
+        width:58px; box-sizing:border-box; padding:3px; border-radius:4px; background:var(--roi-inset); border:1px solid var(--roi-edge); color:var(--roi-text);
       }
-
+      #roi-helper-mvp-panel .route-options, #roi-helper-mvp-panel .mvp-rotation-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+      #roi-helper-mvp-panel .route-options label { display:inline-flex; align-items:center; gap:4px; }
+      #roi-helper-mvp-panel .route-message { color:var(--roi-info); }
+      #roi-helper-mvp-panel .route-message[data-error="true"] { color:var(--roi-danger); }
+      #roi-helper-mvp-panel .mvp-rotation-list [data-alive] { color:var(--roi-success); }
+      #roi-helper-mvp-panel .route-body[inert] { opacity:.75; }
+      @media (max-width:520px), (max-height:550px) {
+        #roi-helper-mvp-panel[open] { overflow:auto; }
+        #roi-helper-mvp-panel[open] > * { flex-shrink:0; }
+        #roi-helper-mvp-panel[open] main { min-height:145px; max-height:48vh; }
+        #roi-helper-mvp-panel .mvp-rotation { padding:6px 8px; }
+        #roi-helper-mvp-panel .mvp-rotation-list li { flex-wrap:wrap; gap:4px; }
+        #roi-helper-mvp-panel .mvp-rotation-list li > span { min-width:90px; }
+      }
       #roi-helper-mvp-panel small { color: var(--roi-muted); font-size: 12px; }
 
       #roi-helper-mvp-panel main {
@@ -560,6 +561,7 @@
       }
       #roi-helper-mvp-panel .map-top {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
@@ -582,7 +584,7 @@
         color: var(--roi-title-text);
       }
       #roi-helper-mvp-panel .map-btn::after {
-        content: '同帳號前往 ›';
+        content: '前往 ›';
         color: var(--roi-info);
         font-size: 11px;
         font-weight: 600;
@@ -704,6 +706,8 @@
     let refreshTimer;
     function closeRadar(returnFocus = false) {
       if (!isRadarOpen()) return;
+      route.cancel();
+      renderKey = '';
       panel.removeAttribute('open');
       panel.hidden = true;
       open.setAttribute('aria-expanded', 'false');
@@ -788,7 +792,7 @@
     const footer = document.createElement('footer');
     footer.append(
       node('small', '台北時間 (UTC+8) · 點選視窗外畫面自動關閉'),
-      node('small', '點擊地圖讓本帳號同隊角色前往，擺攤角色略過')
+      node('small', '「前往」單次移動同帳號隊員，擺攤角色略過')
     );
 
     const portraits = new IntersectionObserver(entries => {
@@ -943,18 +947,19 @@
 
     let lastBackgroundAt = -Infinity;
     let latestData;
-    let serverRecords = null, serverReadBusy = false, serverReadAt = -Infinity;
+    let serverRecords = null, serverReadBusy = false, serverReadAt = -Infinity, serverRetryAt = 0;
     let serverReadError = '';
     async function refreshServerRecords(force = false) {
       const actor = Number(state.activeCharId), epoch = refineIdentityEpoch;
-      if (!(actor > 0) || document.hidden || serverReadBusy || (!force && performance.now() - serverReadAt < 15000)) return;
+      if (!(actor > 0) || document.hidden || serverReadBusy || performance.now() < serverRetryAt ||
+          (!force && performance.now() - serverReadAt < TIMING.mvpBackground)) return;
       serverReadBusy = true;
       serverReadAt = performance.now();
       try {
         const result = await partyApiJson('/api/characters/' + actor + '?deferCatchup=1');
         if (Number(state.activeCharId) !== actor || refineIdentityEpoch !== epoch) return;
         const snapshot = result?.snapshot;
-        if (Number(result?.characterId) !== actor || !snapshot?.character?.name || !snapshot.mapId ||
+        if (Number(result?.characterId) !== actor || typeof snapshot?.character?.name !== 'string' || !snapshot.character.name.trim() || !snapshot.mapId ||
             !Array.isArray(snapshot.mvpLastKill) || snapshot.mvpLastKill.some(entry =>
               !entry || typeof entry.name !== 'string' || (!entry.noMvp && entry.at != null && !timestamp(entry.at)))) {
           throw Error('伺服器討伐紀錄尚未完整');
@@ -964,7 +969,14 @@
         const data = capture();
         if (isRadarOpen()) render(data);
       } catch (error) {
-        serverReadError = '即時討伐紀錄更新失敗，正在顯示先前紀錄 · ' + error.message;
+        if (Number(state.activeCharId) !== actor || refineIdentityEpoch !== epoch) return;
+        if (error?.status === 429 || error?.code === 'RATE_LIMITED') {
+          serverRetryAt = performance.now() + 60000;
+          serverReadError = '讀取討伐紀錄觸發限流，暫停查詢 1 分鐘。';
+        } else {
+          serverReadError = '即時討伐紀錄更新失敗，正在顯示先前紀錄 · ' + error.message;
+        }
+        if (isRadarOpen()) render(capture());
       } finally { serverReadBusy = false; }
     }
     const findStatsList = () => [...document.querySelectorAll('ul[aria-label="MVP 最後一次擊殺"]')]
@@ -1126,8 +1138,7 @@
       return { kills, sources };
     }
     function refreshPreferences() {
-      const rotation = panel.querySelector('.mvp-rotation');
-      if (rotation) rotation.hidden = state.rotationEntry === false && !rotation.dataset.running;
+      route.syncRoute();
       mergeSwitch.checked = state.mvpMergeRoster;
       if (isRadarOpen()) render();
       else if (latestData) updateFloatingBadge(latestData);
@@ -1171,20 +1182,25 @@
       if (isRadarOpen()) render(data);
     }
 
+    let renderKey = '';
     function render(data = capture()) {
+      route.selectActor();
       const scrollTop = isRadarOpen() ? results.scrollTop : 0;
       const focused = document.activeElement;
       const focusedBoss = focused?.closest?.('article')?.querySelector('h3')?.textContent;
       const focusedMap = focused?.title;
-      portraits.disconnect();
-      results.replaceChildren();
-
       const now = Date.now();
       const { profile, live, hasList } = data;
       const historical = !profile && !hasList && lastProfile;
       const owner = profile || historical;
       const { kills, sources } = displayKills(owner, live);
 
+      const key = JSON.stringify([Math.floor(now / TIMING.mvpRender), owner, profile, hasList, searchQuery, activeFilter,
+        state.rotationEntry, serverReadError, storageFailed, [...kills], [...live], [...sources]]);
+      if (renderKey === key && results.childElementCount) return;
+      renderKey = key;
+      portraits.disconnect();
+      results.replaceChildren();
       if (serverReadError) results.append(node('p', serverReadError, 'notice-bar warn'));
       results.append(node('p', '即時紀錄以伺服器回應為準；尚未讀取的地圖顯示各角色本機快取，歷史筆數可能不同。', 'notice-bar'));
 
@@ -1338,7 +1354,7 @@
             const intervalText = base == null
               ? '間隔未知'
               : `${Math.round(base / 60000)}${variance ? '～' + Math.round((base + variance) / 60000) : ''} 分`;
-            top.append(place, node('span', intervalText, 'interval-tag'));
+            top.append(place, route.mapButton(id), node('span', intervalText, 'interval-tag'));
             row.append(top);
 
             if (focusedBoss === name && focusedMap === place.title) {
@@ -1467,129 +1483,7 @@
       if (e.key === 'Escape' && isRadarOpen()) closeRadar(true);
     });
 
-    // One controller owns the entire rotation, including the interval between party moves.
-    function mountRotation() {
-      const details = node('details', null, 'mvp-rotation'), options = node('div', null, 'mvp-rotation-list');
-      details.hidden = state.rotationEntry === false;
-      details.append(node('summary', '自動輪替 MVP'), options);
-      const choices = [];
-      for (const [boss, maps] of Object.entries(schedules)) {
-        for (const [place, id, delay] of maps) {
-          if (!(delay > 0)) continue;
-          const label = node('label'), box = node('input');
-          box.type = 'checkbox';
-          box.dataset.roRotationTarget = String(choices.length + 1);
-          label.append(box, boss + ' · ' + place);
-          options.append(label);
-          choices.push({ boss, id, place, delay, box });
-        }
-      }
-      const actions = node('div', null, 'mvp-rotation-actions');
-      const control = node('button', '開始輪替', 'roi-btn roi-btn-primary'), status = node('span');
-      control.type = 'button';
-      status.setAttribute('role', 'status');
-      status.style.color = 'var(--roi-info)';
-      actions.append(control, status);
-      details.append(actions);
-      toolbar.after(details);
-      let running = null;
-      function stop() {
-        running?.abort();
-      }
-      window.addEventListener('pagehide', stop);
-      async function run(signal, selected) {
-        const actor = Number(state.activeCharId), epoch = refineIdentityEpoch;
-        if (!(actor > 0)) throw Error('無法確認目前角色');
-        let profile = '', index = 0, target = null, prior = 0, departed = 0;
-        function check() {
-          if (signal.aborted || epoch !== refineIdentityEpoch || Number(state.activeCharId) !== actor)
-            throw Error('已停止或角色已切換');
-        }
-        while (true) {
-          check();
-          const view = await partyApiJson('/api/characters/' + actor + '?deferCatchup=1');
-          check();
-          const snap = view?.snapshot, name = snap?.character?.name?.trim();
-          if (Number(view?.characterId) !== actor || !name || (profile && profile !== name))
-            throw Error('無法核對目前角色');
-          profile = name;
-          const live = new Map();
-          if (!snap.mapId || !Array.isArray(snap.mvpLastKill) || snap.mvpLastKill.some(entry =>
-            !entry || typeof entry.name !== 'string' || (!entry.noMvp && entry.at != null && !timestamp(entry.at)))) {
-            status.textContent = '等待完整地點與戰況紀錄';
-          } else {
-            recordMapSnapshot(profile, snap, live);
-            if (target) {
-              if (snap.mapId !== target.id) throw Error('目前地圖與輪替目標不同');
-              const at = live.get(mapKey(target.boss, target.id));
-              if (at && at > prior && at >= departed) {
-                status.textContent = '已確認擊殺 ' + target.boss + ' · ' + target.place;
-                target = null;
-              } else if (at && at < departed && Date.now() < at + target.delay) {
-                status.textContent = target.place + ' 已有討伐紀錄，等待重生';
-                target = null;
-              } else status.textContent = '等待確認擊殺 ' + target.boss + ' · ' + target.place;
-            }
-            if (!target && !document.hidden) {
-              const kills = savedKills(profile);
-              for (let offset = 0; offset < selected.length; offset++) {
-                const n = (index + offset) % selected.length, choice = selected[n];
-                const at = mapTime(kills, choice.boss, choice.id) || 0;
-                if (at && Date.now() < at + choice.delay) continue;
-                target = choice;
-                index = (n + 1) % selected.length;
-                prior = at;
-                departed = Date.now();
-                const result = await startSharedPartyMove(choice.id, message => {
-                  status.textContent = choice.place + ' · ' + message;
-                }, cancel => {
-                  if (cancel) signal.addEventListener('abort', cancel, { once:true });
-                  else if (cancelTravel) signal.removeEventListener('abort', cancelTravel);
-                  cancelTravel = cancel;
-                });
-                check();
-                if (!result.ok) throw Error('全隊移動未完成 · ' + result.lines.join('／'));
-                status.textContent = '已抵達 ' + choice.place + '，等待確認擊殺';
-                break;
-              }
-              if (!target) status.textContent = '所選地圖尚未進入重生時段';
-            }
-          }
-          await new Promise(resolve => {
-            const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
-            const timer = setTimeout(done, 10000);
-            signal.addEventListener('abort', done, { once:true });
-          });
-        }
-      }
-      let cancelTravel = null;
-      control.onclick = async () => {
-        if (running) { stop(); return; }
-        const selected = choices.filter(c => c.box.checked);
-        if (!selected.length) { status.textContent = '請先勾選目標'; return; }
-        if (!navigator.locks?.request) { status.textContent = '此瀏覽器無法鎖定輪替分頁'; return; }
-        const session = new AbortController();
-        running = session;
-        details.dataset.running = '1';
-        control.textContent = '停止輪替';
-        choices.forEach(c => { c.box.disabled = true; });
-        try {
-          await navigator.locks.request('roi-mvp-rotation', { ifAvailable:true }, lock => {
-            if (!lock) throw Error('另一個分頁正在輪替');
-            return run(session.signal, selected);
-          });
-        } catch (error) { status.textContent = '輪替停止 · ' + error.message; }
-        finally {
-          running = null;
-          cancelTravel = null;
-          delete details.dataset.running;
-          details.hidden = state.rotationEntry === false;
-          control.textContent = '開始輪替';
-          choices.forEach(c => { c.box.disabled = false; });
-        }
-      };
-    }
-    mountRotation();
+    const route = createMvpRoutePlanner({schedules, node, results, openRadar, closeRadar, isRadarOpen});
     captureBackground();
     window.setInterval(() => { if (!document.hidden) captureBackground(); }, TIMING.mvpBackground);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) captureBackground(); });
@@ -1599,5 +1493,5 @@
       if (control && !control.closest('#ro-helper-hud') && !panel.contains(control) && /掛機設定|尋找怪物|切換角色|回城|地圖/.test(control.textContent)) captureBackground();
     }, true);
     const knownBosses = new Set(Object.keys(schedules).map(clean));
-    return { button: open, syncFromStats, refreshPreferences, isKnownBoss: name => knownBosses.has(name) };
+    return { button: open, syncFromStats, refreshPreferences, openRoute:route.openRoute, syncRoute:route.syncRoute, isKnownBoss: name => knownBosses.has(name) };
   }

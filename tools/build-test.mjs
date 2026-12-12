@@ -16,6 +16,7 @@ const sourceFiles = [
   'warehouse-favorites.js',
   'rare.js',
   'settings/loot.js',
+  'settings/mvp-route.js',
   'refine/backpack.js',
   'refine/supply.js',
   'refine/controls.js',
