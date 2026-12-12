@@ -99,6 +99,9 @@
       const search = get('search');
       const icon = panel.querySelector('.roi-rf-icon');
       let loadedItems = [], loadedWorn = null, availableIds = [], loadSeq = 0, activeSource = source.value;
+      // 僅供預覽。實際精煉仍以最新背包及倉庫快照核對。
+      const levelsById = new Map();
+      let shownChoices = [];
       const readFilters = () => ({
         includeWorn: Boolean(get('worn')?.checked),
         includeBound: Boolean(get('bound')?.checked),
@@ -108,35 +111,51 @@
       const updatePreview = () => {
         const preview = get('preview');
         const id = Number(get('item').value);
-        if (!id || !loadedItems.length) { preview.textContent = ''; delete preview.dataset.state; return; }
+        if (!id || !loadedItems.length) {
+          preview.textContent = get('item').title;
+          if (preview.textContent) preview.dataset.state = 'empty';
+          else delete preview.dataset.state;
+          return;
+        }
         const min = +get('min').value, max = +get('max').value, target = +get('target').value;
-        const filters = readFilters();
-        const matched = loadedItems.filter(x => x.itemId === id && refineFilterMatch(x, filters, loadedWorn) &&
-          (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target);
-        preview.textContent = matched.length ? `符合 ${matched.length} 件` : '目前範圍無符合裝備';
-        preview.dataset.state = matched.length ? 'match' : 'empty';
+        let count = 0;
+        for (const [level, qty] of levelsById.get(id) ?? []) {
+          if (level >= min && level <= max && level < target) count += qty;
+        }
+        const message = count ? `符合 ${count} 件` : '目前範圍無符合裝備';
+        if (preview.textContent !== message) preview.textContent = message;
+        preview.dataset.state = count ? 'match' : 'empty';
       };
       const renderChoices = () => {
         const previous = get('item').value;
         const query = search.value.trim().toLocaleLowerCase();
-        const ids = availableIds.filter(id => String(id).includes(query) ||
-          (refinePack?.items?.get(id)?.name || '').toLocaleLowerCase().includes(query));
-        get('item').replaceChildren(...ids.map(id => new Option(refinePack?.items?.get(id)?.name || ('#' + id), id)));
+        const ids = availableIds.filter(entry => entry.id.includes(query) || entry.key.includes(query));
+        if (ids.length !== shownChoices.length || ids.some((entry, i) => entry !== shownChoices[i])) {
+          get('item').replaceChildren(...ids.map(entry => new Option(entry.name, entry.id)));
+          if (ids.some(entry => entry.id === previous)) get('item').value = previous;
+          shownChoices = ids;
+        }
         const emptyNote = !ids.length && loadedItems.length ? (query ? '找不到符合關鍵字的裝備' : '無可精煉裝備') : '';
         get('item').title = emptyNote;
-        if (emptyNote) {
-          const preview = get('preview');
-          preview.textContent = emptyNote;
-          preview.dataset.state = 'empty';
-        }
-        if (ids.some(id => String(id) === previous)) get('item').value = previous;
         get('item').dispatchEvent(new Event('change'));
       };
       const applyFilterChoices = (announce = false) => {
         if (!refinePack) return;
         const filters = readFilters();
-        availableIds = [...new Set(loadedItems.filter(x => refineFilterMatch(x, filters, loadedWorn)).map(x => x.itemId))]
-          .filter(id => refineSteps(refinePack, id).length && (mode.value!=='smith' || refinePack.items.get(id)?.weaponType!=null));
+        levelsById.clear();
+        for (const item of loadedItems) {
+          if (!refineFilterMatch(item, filters, loadedWorn)) continue;
+          const id = item.itemId, level = item.refine || 0;
+          if (!levelsById.has(id)) levelsById.set(id, new Map());
+          const levels = levelsById.get(id);
+          levels.set(level, (levels.get(level) || 0) + 1);
+        }
+        availableIds = [...levelsById.keys()]
+          .filter(id => refineSteps(refinePack, id).length && (mode.value!=='smith' || refinePack.items.get(id)?.weaponType!=null))
+          .map(id => {
+            const name = refinePack.items.get(id).name || ('#' + id);
+            return { id: String(id), name, key: name.toLocaleLowerCase() };
+          });
         renderChoices();
         if (announce) status('可選 ' + availableIds.length + ' 種裝備');
       };
@@ -148,7 +167,10 @@
       get('item').onchange = () => {
         const id = Number(get('item').value);
         icon.hidden = !id;
-        if (id) icon.src = '/client/item/' + id + '.png';
+        if (id) {
+          const src = '/client/item/' + id + '.png';
+          if (icon.getAttribute('src') !== src) icon.src = src;
+        }
         else icon.removeAttribute('src');
         updatePreview();
       };

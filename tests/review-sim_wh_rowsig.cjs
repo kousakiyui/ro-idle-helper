@@ -16,7 +16,8 @@ const env = { GM_getValue: (key, fallback) => saved.get(key) ?? fallback, GM_set
   visible: el => Boolean(el && el.isConnected), instanceLockReasons: new Set(['自動保護：精煉裝備', '自動保護：有洞裝備', '自動保護：特殊/插卡']),
   priceOptions: { enabled: false }, ITEM_NAME_CACHE: new Map(), syncWarehouseCustomView() {}, setWarehouseSaleReview() {},
   savePrefs() {}, syncHudSettings() {}, findTownSearchUI: () => null, syncMktMount() {}, triggerNativeTownSearch() {}, sleep: () => Promise.resolve(),
-  warehouseTotal: () => 1, setWarehouseEntry(field, id, v) { const k = { marks: 'whMarks', autoLocks: 'whAutoLocks', pins: 'whPins' }[field]; if (v === null) delete state[k][id]; else state[k][id] = v; } };
+  warehouseTotal: () => selectedCount, setWarehouseEntry(field, id, v) { const k = { marks: 'whMarks', autoLocks: 'whAutoLocks', pins: 'whPins' }[field]; if (v === null) delete state[k][id]; else state[k][id] = v; } };
+let selectedCount = 1;
 const body = ['showWarehouseGuardNotice', 'hasWarehouseGuard', 'refreshWarehouse', 'getLockReason', 'warehouseItemId', 'readSaleItems'].map(slice).join('\n');
 const pre = /warehouseRowSignatures/.test(src) ? 'const warehouseRowSignatures = new WeakMap(); let whSearchBusy = false;' : 'let whSearchBusy = false;';
 // 3.5.1.2 起 getLockReason 依賴 isStarProtected（單行 const），一併取出。
@@ -118,5 +119,40 @@ const reopened = freshField();
 check('未勾選時再次進入仍顯示提示', !!reopened.querySelector('[data-ro-guard-notice]'));
 reopened.querySelector('[data-ro-guard-notice] input').click();
 check('勾選後立即收起，再次進入也不顯示', !reopened.querySelector('[data-ro-guard-notice]') && !freshField().querySelector('[data-ro-guard-notice]'));
-console.log(ok ? 'ALL PASS' : 'SOME FAIL');
-if (!ok) process.exitCode = 1;
+(async () => {
+  const panel = document.querySelector('#wh');
+  const ul = document.createElement('ul');
+  panel.append(ul);
+  const row = id => '<li><img src="/client/item/' + id + '.png"><input type="checkbox" aria-label="賣掉 礦石"><button aria-label="礦石的物品資訊">礦石</button></li>';
+  ul.innerHTML = row(984).repeat(1299) + row(985);
+  const boxes = ul.querySelectorAll('input');
+  boxes[1299].checked = true;
+  state.whMarks['985'] = 'lock';
+  selectedCount = 100; // 另有 99 項在其他分類
+  let reads = 0;
+  for (const li of ul.children) {
+    const lookup = li.querySelector.bind(li);
+    li.querySelector = selector => { reads++; return lookup(selector); };
+  }
+  const select = panel.querySelector('[data-ro-wh-bar] button');
+  select.click();
+  await new Promise(setImmediate);
+  console.log('1300 列滿額快選，列內查詢次數', reads);
+  check('滿額時先排除尾端已鎖項目，再補足第一件，保留其他分類名額',
+    !select.disabled && !boxes[1299].checked && boxes[0].checked && ul.querySelectorAll(':checked').length === 1);
+  check('滿額後不逐列查詢剩餘物品', reads < 20);
+  boxes[0].checked = false;
+  selectedCount = 0;
+  select.click();
+  await new Promise(setImmediate);
+  check('空選取從頭勾到 100 項即停止', !select.disabled && boxes[99].checked &&
+    !boxes[100].checked && ul.querySelectorAll(':checked').length === 100);
+  selectedCount = 100;
+  state.whMarks['984'] = 'lock';
+  boxes[0].addEventListener('click', event => event.preventDefault(), { once:true });
+  select.click();
+  await new Promise(setImmediate);
+  check('原生拒絕取消時停止，不釋放名額', !select.disabled && boxes[0].checked && ul.querySelectorAll(':checked').length === 100);
+  console.log(ok ? 'ALL PASS' : 'SOME FAIL');
+  if (!ok) process.exitCode = 1;
+})().catch(error => { console.error(error); process.exitCode = 1; });

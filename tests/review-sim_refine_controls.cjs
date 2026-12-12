@@ -64,7 +64,31 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   const select = panel.querySelector('[data-item]');
   assert.equal(select.options.length, 2);
   const search = panel.querySelector('input[type=search]');
+  const originalApi = w.partyApiJson;
+  let reads = 0;
+  const stock = Array.from({ length: 1300 }, (_, i) => ({
+    sid: i + 1, get itemId() { reads++; return i % 2 ? 11 : 10; }, refine: i % 10
+  }));
+  w.partyApiJson = async () => ({ storage: { items: stock } });
+  panel.querySelector('[data-load]').click(); await tick();
+  reads = 0;
+  const target = panel.querySelector('[data-target]');
+  const oldTarget = target.value;
+  for (let i = 1; i <= 10; i++) {
+    target.value = String(i);
+    target.dispatchEvent(new w.Event('input'));
+    assert.equal(panel.querySelector('[data-preview]').textContent, '符合 ' + (Math.ceil(i / 2) * 130) + ' 件');
+  }
+  console.log('1300 件調整目標 10 次，讀取物品 ID 次數', reads);
+  assert.equal(reads, 0);
+  target.value = oldTarget;
+  w.partyApiJson = originalApi;
+  panel.querySelector('[data-load]').click(); await tick();
   search.value = '長'; search.dispatchEvent(new w.Event('input'));
+  const firstOption = select.firstChild;
+  search.value = '長劍'; search.dispatchEvent(new w.Event('input'));
+  assert.equal(select.firstChild, firstOption);
+  assert.equal(panel.querySelector('[data-preview]').textContent, '符合 1 件');
   assert.equal(select.options.length, 1);
   assert.equal(select.value, '10');
   assert.match(panel.querySelector('img').src, /\/client\/item\/10.png$/);
@@ -73,6 +97,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(select.value, '11');
   assert.match(panel.querySelector('img').src, /\/client\/item\/11.png$/);
   search.value = '不存在'; search.dispatchEvent(new w.Event('input'));
+  assert.equal(panel.querySelector('[data-preview]').textContent, '找不到符合關鍵字的裝備');
   assert.equal(select.options.length, 0);
   assert.ok(panel.querySelector('img').hidden);
   search.value = '';

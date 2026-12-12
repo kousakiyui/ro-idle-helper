@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置｜便利助手（測試版）
 // @namespace    local.ro-idle.warehouse-helper.test
-// @version      3.6.8.4
+// @version      3.6.8.5
 // @description  查看掛機效率與 MVP 時刻，保護倉庫道具、跨城查價，並支援背包精煉、同帳號全隊換圖及背包整疊移入手推車。
 // @match        https://ro-idle.app/*
 // @run-at       document-idle
@@ -1813,26 +1813,38 @@
           selectBtn.disabled = true;
           try {
             const usesNativeGuard = hasWarehouseGuard(f);
-            const lis = [...f.querySelectorAll('li')];
-            const verb = clean(lis.find(visible)?.querySelector('input[type="checkbox"]')?.getAttribute('aria-label')).split(' ')[0];
+            const boxes = [...f.querySelectorAll('li input[type="checkbox"]')];
+            const verb = clean(boxes.find(cb => visible(cb.closest('li')))?.getAttribute('aria-label')).split(' ')[0];
             let cnt = warehouseTotal(f, verb === '賣掉' ? '直接賣掉' : verb);
-            if (cnt == null) return;
-            for (let i = 0; i < lis.length; i++) {
+            if (cnt == null || cnt > 100) return;
+            // 原生總數含其他分類。先檢查本頁已勾項目，再按原順序補足剩餘名額。
+            const checked = boxes.filter(cb => cb.checked);
+            if (checked.length > cnt) return;
+            const ordered = checked.concat(boxes.filter(cb => !cb.checked));
+            for (let i = 0; i < ordered.length; i++) {
+              const reviewing = i < checked.length;
+              if (!reviewing && cnt >= 100) break;
               if (i && i % 40 === 0) await sleep(0);
-              const li = lis[i];
+              const cb = ordered[i], li = cb.closest('li');
               if (getEpoch() !== epoch || document.hidden || !f.isConnected) return;
-              if (!f.contains(li) || !visible(li)) continue;
-              const cb = li.querySelector('input[type="checkbox"]');
-              if (!cb || cb.disabled) continue;
+              if (!li || !f.contains(li) || cb.checked !== reviewing) return;
+              if (cb.disabled || !visible(li)) continue;
               const currentVerb = clean(cb.getAttribute('aria-label')).split(' ')[0];
               if (currentVerb !== verb) return;
-              if (!cb.checked && cnt >= 100) continue;
               const id = warehouseItemId(li);
               const name = clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent);
               if (!id || !name || !li.isConnected) continue;
-              if (getLockReason(id, name, clean(li.textContent), li, usesNativeGuard)) { if (cb.checked) { cb.click(); cnt--; } continue; }
+              if (getLockReason(id, name, clean(li.textContent), li, usesNativeGuard)) {
+                if (cb.checked) {
+                  cb.click();
+                  if (cb.checked) return;
+                  cnt--;
+                }
+                continue;
+              }
               if (!cb.checked && cnt < 100) {
                 cb.click();
+                if (!cb.checked) return;
                 if (++cnt % 15 === 0) {
                   await sleep(10);
                   if (getEpoch() !== epoch || document.hidden || !f.isConnected) return;
@@ -4468,6 +4480,9 @@
       const search = get('search');
       const icon = panel.querySelector('.roi-rf-icon');
       let loadedItems = [], loadedWorn = null, availableIds = [], loadSeq = 0, activeSource = source.value;
+      // 僅供預覽。實際精煉仍以最新背包及倉庫快照核對。
+      const levelsById = new Map();
+      let shownChoices = [];
       const readFilters = () => ({
         includeWorn: Boolean(get('worn')?.checked),
         includeBound: Boolean(get('bound')?.checked),
@@ -4477,35 +4492,51 @@
       const updatePreview = () => {
         const preview = get('preview');
         const id = Number(get('item').value);
-        if (!id || !loadedItems.length) { preview.textContent = ''; delete preview.dataset.state; return; }
+        if (!id || !loadedItems.length) {
+          preview.textContent = get('item').title;
+          if (preview.textContent) preview.dataset.state = 'empty';
+          else delete preview.dataset.state;
+          return;
+        }
         const min = +get('min').value, max = +get('max').value, target = +get('target').value;
-        const filters = readFilters();
-        const matched = loadedItems.filter(x => x.itemId === id && refineFilterMatch(x, filters, loadedWorn) &&
-          (x.refine || 0) >= min && (x.refine || 0) <= max && (x.refine || 0) < target);
-        preview.textContent = matched.length ? `符合 ${matched.length} 件` : '目前範圍無符合裝備';
-        preview.dataset.state = matched.length ? 'match' : 'empty';
+        let count = 0;
+        for (const [level, qty] of levelsById.get(id) ?? []) {
+          if (level >= min && level <= max && level < target) count += qty;
+        }
+        const message = count ? `符合 ${count} 件` : '目前範圍無符合裝備';
+        if (preview.textContent !== message) preview.textContent = message;
+        preview.dataset.state = count ? 'match' : 'empty';
       };
       const renderChoices = () => {
         const previous = get('item').value;
         const query = search.value.trim().toLocaleLowerCase();
-        const ids = availableIds.filter(id => String(id).includes(query) ||
-          (refinePack?.items?.get(id)?.name || '').toLocaleLowerCase().includes(query));
-        get('item').replaceChildren(...ids.map(id => new Option(refinePack?.items?.get(id)?.name || ('#' + id), id)));
+        const ids = availableIds.filter(entry => entry.id.includes(query) || entry.key.includes(query));
+        if (ids.length !== shownChoices.length || ids.some((entry, i) => entry !== shownChoices[i])) {
+          get('item').replaceChildren(...ids.map(entry => new Option(entry.name, entry.id)));
+          if (ids.some(entry => entry.id === previous)) get('item').value = previous;
+          shownChoices = ids;
+        }
         const emptyNote = !ids.length && loadedItems.length ? (query ? '找不到符合關鍵字的裝備' : '無可精煉裝備') : '';
         get('item').title = emptyNote;
-        if (emptyNote) {
-          const preview = get('preview');
-          preview.textContent = emptyNote;
-          preview.dataset.state = 'empty';
-        }
-        if (ids.some(id => String(id) === previous)) get('item').value = previous;
         get('item').dispatchEvent(new Event('change'));
       };
       const applyFilterChoices = (announce = false) => {
         if (!refinePack) return;
         const filters = readFilters();
-        availableIds = [...new Set(loadedItems.filter(x => refineFilterMatch(x, filters, loadedWorn)).map(x => x.itemId))]
-          .filter(id => refineSteps(refinePack, id).length && (mode.value!=='smith' || refinePack.items.get(id)?.weaponType!=null));
+        levelsById.clear();
+        for (const item of loadedItems) {
+          if (!refineFilterMatch(item, filters, loadedWorn)) continue;
+          const id = item.itemId, level = item.refine || 0;
+          if (!levelsById.has(id)) levelsById.set(id, new Map());
+          const levels = levelsById.get(id);
+          levels.set(level, (levels.get(level) || 0) + 1);
+        }
+        availableIds = [...levelsById.keys()]
+          .filter(id => refineSteps(refinePack, id).length && (mode.value!=='smith' || refinePack.items.get(id)?.weaponType!=null))
+          .map(id => {
+            const name = refinePack.items.get(id).name || ('#' + id);
+            return { id: String(id), name, key: name.toLocaleLowerCase() };
+          });
         renderChoices();
         if (announce) status('可選 ' + availableIds.length + ' 種裝備');
       };
@@ -4517,7 +4548,10 @@
       get('item').onchange = () => {
         const id = Number(get('item').value);
         icon.hidden = !id;
-        if (id) icon.src = '/client/item/' + id + '.png';
+        if (id) {
+          const src = '/client/item/' + id + '.png';
+          if (icon.getAttribute('src') !== src) icon.src = src;
+        }
         else icon.removeAttribute('src');
         updatePreview();
       };
@@ -6356,7 +6390,7 @@
       <div id="ro-fab" role="button" tabindex="0" aria-label="展開諾倫放置助手" style="display:${state.hudMin ? 'flex' : 'none'};width:44px;height:44px;border-radius:50%;background:var(--roi-title);border:1.5px solid var(--roi-frame);color:var(--roi-title-text);align-items:center;justify-content:center;font-size:20px;cursor:move;box-shadow:0 6px 20px var(--roi-shadow);" title="可拖曳移動｜點擊展開">⚡</div>
       <div id="ro-hud-card" style="display:${state.hudMin ? 'none' : 'block'};">
         <div id="ro-drag" title="按住可拖曳移動視窗">
-          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.8.4 測試版</span>
+          <span style="white-space:nowrap;">⚡ 諾倫助手 v3.6.8.5 測試版</span>
           <button id="ro-min-btn" type="button" aria-label="收合視窗" title="收合視窗">━</button>
         </div>
         <div class="ro-tabs" role="tablist" aria-label="助手分頁">

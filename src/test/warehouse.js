@@ -324,26 +324,38 @@
           selectBtn.disabled = true;
           try {
             const usesNativeGuard = hasWarehouseGuard(f);
-            const lis = [...f.querySelectorAll('li')];
-            const verb = clean(lis.find(visible)?.querySelector('input[type="checkbox"]')?.getAttribute('aria-label')).split(' ')[0];
+            const boxes = [...f.querySelectorAll('li input[type="checkbox"]')];
+            const verb = clean(boxes.find(cb => visible(cb.closest('li')))?.getAttribute('aria-label')).split(' ')[0];
             let cnt = warehouseTotal(f, verb === '賣掉' ? '直接賣掉' : verb);
-            if (cnt == null) return;
-            for (let i = 0; i < lis.length; i++) {
+            if (cnt == null || cnt > 100) return;
+            // 原生總數含其他分類。先檢查本頁已勾項目，再按原順序補足剩餘名額。
+            const checked = boxes.filter(cb => cb.checked);
+            if (checked.length > cnt) return;
+            const ordered = checked.concat(boxes.filter(cb => !cb.checked));
+            for (let i = 0; i < ordered.length; i++) {
+              const reviewing = i < checked.length;
+              if (!reviewing && cnt >= 100) break;
               if (i && i % 40 === 0) await sleep(0);
-              const li = lis[i];
+              const cb = ordered[i], li = cb.closest('li');
               if (getEpoch() !== epoch || document.hidden || !f.isConnected) return;
-              if (!f.contains(li) || !visible(li)) continue;
-              const cb = li.querySelector('input[type="checkbox"]');
-              if (!cb || cb.disabled) continue;
+              if (!li || !f.contains(li) || cb.checked !== reviewing) return;
+              if (cb.disabled || !visible(li)) continue;
               const currentVerb = clean(cb.getAttribute('aria-label')).split(' ')[0];
               if (currentVerb !== verb) return;
-              if (!cb.checked && cnt >= 100) continue;
               const id = warehouseItemId(li);
               const name = clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent);
               if (!id || !name || !li.isConnected) continue;
-              if (getLockReason(id, name, clean(li.textContent), li, usesNativeGuard)) { if (cb.checked) { cb.click(); cnt--; } continue; }
+              if (getLockReason(id, name, clean(li.textContent), li, usesNativeGuard)) {
+                if (cb.checked) {
+                  cb.click();
+                  if (cb.checked) return;
+                  cnt--;
+                }
+                continue;
+              }
               if (!cb.checked && cnt < 100) {
                 cb.click();
+                if (!cb.checked) return;
                 if (++cnt % 15 === 0) {
                   await sleep(10);
                   if (getEpoch() !== epoch || document.hidden || !f.isConnected) return;
