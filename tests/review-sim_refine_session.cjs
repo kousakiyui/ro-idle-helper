@@ -77,7 +77,7 @@ async function native(mode,malformed=false){
   if(malformed)await assert.rejects(job,/回報與裝備/);else await job;
   assert.equal(f.sent.length,malformed?1:mode==='one'?2:1);
 }
-async function partialContinuation(){
+async function partialContinuation(stopReached=0){
   const f=fixture(),c=f.context,s=f.s;
   s.weight=88.8;s.inventory=s.inventory.filter(x=>x.itemId!==1);
   const storage={fees:{town:0},items:[{sid:1,itemId:1,qty:10}]};
@@ -89,14 +89,16 @@ async function partialContinuation(){
       s.inventory.push({uid:100+f.sent.length,itemId:1,qty:1});s.weight+=1;
       return {ok:true,view:f.view()};
     }
-    const targets=s.inventory.filter(x=>x.itemId===10 && x.refine<2);
+    assert.equal(cmd.scope,stopReached?'one':'same');
+    assert.equal(s.inventory.filter(x=>x.itemId===1).length,1,'尚未補料不可送下一件');
+    const targets=s.inventory.filter(x=>x.itemId===10 && x.refine<2 && (!stopReached || x.uid===cmd.uid));
     targets.sort((a,b)=>b.refine-a.refine);
     targets[0].refine++;s.inventory=s.inventory.filter(x=>x.itemId!==1);s.weight-=1;
     const left=targets.filter(x=>x.refine<2).length;
     return {ok:true,view:f.view(),refineTo:{target:2,attempts:1,success:1,broken:0,
       reached:targets.filter(x=>x.refine===2).length,left,stop:left?'material':'done'}};
   };
-  await c.supplyRun({s:structuredClone(s),host:f.host},{id:10,min:0,max:0,target:2,source:'backpack',background:true},()=>{});
+  await c.supplyRun({s:structuredClone(s),host:f.host},{id:10,min:0,max:0,target:2,source:'backpack',background:true,stopReached},()=>{});
   assert.equal(f.sent.filter(x=>x.type==='refineTo').length,4);
   assert.ok(s.inventory.filter(x=>x.itemId===10).every(x=>x.refine===2));
 }
@@ -116,6 +118,40 @@ async function partialContinuation(){
   await skill({outcome:'missingDirect',background:true});
   await native('same');await native('one');await native('same',true);
   await partialContinuation();
+  await partialContinuation(2);
+  {
+    const f=fixture(), c=f.context;
+    f.s.inventory[0].qty=1;
+    c.partyCommand=async(_,cmd)=>{
+      assert.equal(f.sent.length,0,'零進度不應重複提交');
+      f.sent.push(cmd);
+      return {view:f.view(),refineTo:{target:2,attempts:0,success:0,broken:0,reached:0,left:1,stop:'material'}};
+    };
+    await assert.rejects(c.supplyRun({s:f.s,host:f.host},{source:'backpack',id:10,min:0,max:0,target:2,stopReached:2},()=>{}),/未確認精煉進度/);
+    assert.equal(f.sent.length,1);
+  }
+  {
+    const f=fixture(), c=f.context, s=f.s;
+    s.inventory.shift();
+    s.inventory[0].refine=1;
+    const stored={fees:{town:0},items:[{sid:1,itemId:1,qty:20}]};
+    c.partyApiJson=async path=>path==='/api/storage'?{storage:stored}:f.view();
+    c.partyCommand=async(_,cmd)=>{
+      f.sent.push(cmd);
+      if(cmd.type==='storageWithdraw') {
+        assert.equal(cmd.items[0].qty,2,'應先替較低精煉值的武器領料');
+        s.inventory.push({uid:40,itemId:1,qty:2});
+      } else {
+        assert.equal(cmd.uid,11);
+        s.inventory=s.inventory.filter(x=>x.uid!==11);
+        s.inventory.find(x=>x.itemId===1).qty--;
+      }
+      return {view:f.view()};
+    };
+    await c.supplyRun({s,host:f.host},{skill:true,uids:[10,11],target:2,repeat:true,keepGoing:true,restock:true,stopBroken:1},()=>{});
+    assert.equal(f.sent.length,2);
+  }
+  console.log('PASS 逐件依可負擔件數補料、零進度停手、神工匠依輪流順序預領');
   // 封包只處理一件，損壞與達標是獨立上限；每件的多次升階不可當達標件數。
   for (const smith of [false,true]) for (const breakFirst of [false,true]) {
     const f=fixture(), c=f.context;

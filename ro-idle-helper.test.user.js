@@ -3966,6 +3966,7 @@
   };
   let refinePack = null, supplySession = null;
   let refineProgress = null;
+  const shownRefineResults = new WeakMap();
   const refineProfileKey = 'roi-refine-profiles-v1';
   function validateRefineProfiles(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 200) throw Error('精煉偏好格式不符');
@@ -3994,18 +3995,20 @@
     const panel = document.querySelector('[data-roi-supply]');
     panel?.syncRefineLock?.(supplySession);
     const startBtn = panel?.querySelector('[data-start]');
-    if (startBtn) startBtn.disabled = Boolean(supplySession);
+    if (startBtn && startBtn.disabled !== Boolean(supplySession)) startBtn.disabled = Boolean(supplySession);
     const previous = document.querySelector('[data-roi-refine-progress]');
     if (!refineProgress || Number(state.activeCharId) !== refineProgress.actor) {
-      if (previous) previous.hidden = true;
+      if (previous && !previous.hidden) previous.hidden = true;
       return;
     }
-    if (previous) previous.hidden = false;
+    if (previous?.hidden) previous.hidden = false;
     const running = Boolean(supplySession && supplySession.actor === refineProgress.actor);
     const status = panel?.querySelector('[role="status"]');
-    if (status) {
+    // 已結束的進度只在新掛載的背包顯示一次，避免路由更新蓋掉新一輪的輸入提示。
+    if (status && (running || shownRefineResults.get(status) !== refineProgress)) {
+      if (!running) shownRefineResults.set(status,refineProgress);
       if (status.textContent !== refineProgress.message) status.textContent = refineProgress.message;
-      if (running) status.dataset.state = 'running';
+      if (running) { if (status.dataset.state !== 'running') status.dataset.state = 'running'; }
       else if (/^已停止|^偏好儲存失敗/.test(refineProgress.message)) status.dataset.state = 'error';
       else delete status.dataset.state;
     }
@@ -4035,12 +4038,12 @@
     }
     const text = box.querySelector('span');
     if (text.textContent !== refineProgress.message) text.textContent = refineProgress.message;
-    if (running) box.dataset.state = 'running';
-    else delete box.dataset.state;
+    if (running && box.dataset.state !== 'running') box.dataset.state = 'running';
+    else if (!running && box.dataset.state) delete box.dataset.state;
     const stopBtn = box.querySelector('[data-roi-refine-stop]') || box.querySelector('button');
     const closeBtn = box.querySelector('[data-roi-refine-dismiss]');
-    if (stopBtn) stopBtn.hidden = !running;
-    if (closeBtn) closeBtn.hidden = running;
+    if (stopBtn && stopBtn.hidden === running) stopBtn.hidden = !running;
+    if (closeBtn && closeBtn.hidden !== running) closeBtn.hidden = running;
   }
   const REFINE_SPEC_IGNORE = new Set(['uid', 'sid', 'qty', 'locked', 'sellOk']);
   function refineCanonicalJson(v) {
@@ -4210,7 +4213,8 @@
         const partNeeds = new Map();
         let partPrice = 0;
         for (let idx = 0; idx < k; idx++) partPrice = addCost(firstGroup.items[idx], partNeeds, partPrice);
-        const partialBatch = fit([], firstGroup.items, partNeeds, partPrice);
+        // 逐件時只排入本次備妥材料的裝備，下一件留到重算庫存後再發指令。
+        const partialBatch = fit([], filters.perItem ? firstGroup.items.slice(0,k) : firstGroup.items, partNeeds, partPrice);
         if (partialBatch) return finalize({ ...partialBatch, partial: true });
       }
       // 單件多階一次裝不下時，退回至少先領 1 階材料（讓原版 refineTo 先煉完這階再續領）。
@@ -4218,7 +4222,7 @@
       const stepIdx = lead.refine || 0;
       const normal = steps[stepIdx], step = enriched && normal?.rate < 100 && normal.enriched ? normal.enriched : normal;
       if (Number.isInteger(step?.material) && Number.isFinite(step.price ?? normal?.price)) {
-        const oneStep = fit([], firstGroup.items, new Map([[step.material, 1]]), step.price ?? normal.price);
+        const oneStep = fit([], filters.perItem ? [lead] : firstGroup.items, new Map([[step.material, 1]]), step.price ?? normal.price);
         if (oneStep) return finalize({ ...oneStep, partial: true });
       }
       return null;
@@ -4473,6 +4477,7 @@
     };
     const totals = { success: 0, broken: 0, reached: 0, attempts: 0 };
     const filters = {
+      perItem: opts.mode === 'one',
       includeWorn: Boolean(opts.includeWorn),
       includeBound: Boolean(opts.includeBound),
       includeCards: Boolean(opts.includeCards),
@@ -4634,7 +4639,7 @@
               }
               if (refineTo?.stop === 'material') {
                 if (opts.source === 'backpack' && batch.partial && left > 0) {
-                  if (!stepSuccess && !stepBroken && beforeActive.size === left && batch.picks.length) {
+                  if (!stepSuccess && !stepBroken && beforeActive.size === left) {
                     throw Error('補料後仍未確認精煉進度，已停止以免重複領取');
                   }
                   check();
@@ -4675,7 +4680,12 @@
       const finished = new Set();
       const restockAll = async (priorityOre = null) => {
         if (!opts.restock) return;
-        const nextQueue = queue.slice(0, remainingItems());
+        let nextQueue = queue;
+        if (opts.repeat && queue.length > remainingItems()) {
+          const levels = new Map(s.inventory.map(item=>[item.uid,item.refine || 0]));
+          nextQueue = [...queue].sort((a,b)=>(levels.get(a) ?? -1)-(levels.get(b) ?? -1));
+        }
+        nextQueue = nextQueue.slice(0, remainingItems());
         const missing = skillRestockNeeds(refinePack, s, nextQueue, finished, opts);
         if (!missing.size) return;
         const { storage } = await partyApiJson('/api/storage');
@@ -4711,6 +4721,11 @@
         }
         if (!qty()) throw Error('精煉材料不足');
         const expectedSpec = refineSpecKey(item);
+        const readyItem = s.inventory.find(x => x.uid === uid);
+        if (!readyItem || readyItem.locked || readyItem.broken || readyItem.unidentified ||
+            (readyItem.refine || 0) !== level || refineSpecKey(readyItem) !== expectedSpec) {
+          throw Error('補料後武器規格或精煉值已變動，請重新確認');
+        }
         const receipt = await commandRaw({ type: 'refine', uid, skill: true });
         const before = receipt.quantitiesBefore.get(ore) || 0;
         s = receipt.snapshot;
@@ -6725,8 +6740,10 @@
     for (const row of rows) {
       const index = positions.get(row.dataset.roMetricSetting);
       row.querySelector('input').checked = index !== undefined;
-      row.querySelector('[data-ro-metric-move="-1"]').disabled = index === undefined || index === 0;
-      row.querySelector('[data-ro-metric-move="1"]').disabled = index === undefined || index === metrics.length - 1;
+      const up = row.querySelector('[data-ro-metric-move="-1"]'), down = row.querySelector('[data-ro-metric-move="1"]');
+      const first = index === undefined || index === 0, last = index === undefined || index === metrics.length - 1;
+      if (up.disabled !== first) up.disabled = first;
+      if (down.disabled !== last) down.disabled = last;
     }
     if (force || orderKey !== lastMetricOrderKey) {
       lastMetricOrderKey = orderKey;
@@ -6748,7 +6765,7 @@
     const loot = currentLootAutoControl();
     const lootSwitch = pane.querySelector('#c-loot-sync');
     lootSwitch.checked = Boolean(loot?.checked);
-    lootSwitch.disabled = !loot;
+    if (lootSwitch.disabled !== !loot) lootSwitch.disabled = !loot;
     pane.querySelector('#c-market-min').checked = mktPanel.querySelector('#roi-mkt-min').checked;
   }
 
@@ -7611,6 +7628,10 @@
     return Math.round(value).toLocaleString('zh-TW');
   }
 
+  function setHudText(el, value) {
+    if (el && el.textContent !== value) el.textContent = value;
+  }
+
   function updateHUD() {
     if (document.hidden || state.hudMin) return;
     syncHudSettings();
@@ -7635,26 +7656,26 @@
     const progress = document.getElementById('roi-craft-progress');
     if (progress) {
       const message = Date.now() - state.craftProgressAt < 30000 && state.craftProgress ? '最近回報：' + state.craftProgress : '';
-      progress.hidden = !message;
-      if (progress.textContent !== message) progress.textContent = message;
+      if (progress.hidden !== !message) progress.hidden = !message;
+      setHudText(progress, message);
     }
-    refs.name.textContent = state.activeCharName;
-    refs.time.textContent = `${state.paused ? '⏸️ ' : '⏱️ '}${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
-    refs.bexp.textContent = number(state.bexp / hrs);
-    refs.jexp.textContent = number(state.jexp / hrs);
-    refs.kph.textContent = `${number(state.kills / hrs)}/h (${number(state.kills)})`;
-    refs.total.textContent = number(state.dmgSum);
-    refs.peak.textContent = number(state.maxDmg);
-    refs.hits.textContent = number(state.hits);
+    setHudText(refs.name, state.activeCharName);
+    setHudText(refs.time, `${state.paused ? '⏸️ ' : '⏱️ '}${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`);
+    setHudText(refs.bexp, number(state.bexp / hrs));
+    setHudText(refs.jexp, number(state.jexp / hrs));
+    setHudText(refs.kph, `${number(state.kills / hrs)}/h (${number(state.kills)})`);
+    setHudText(refs.total, number(state.dmgSum));
+    setHudText(refs.peak, number(state.maxDmg));
+    setHudText(refs.hits, number(state.hits));
     const combatRate = combatHitMeter.rate;
-    refs.hitRate.textContent = combatRate === null ? '—' : combatRate.toLocaleString('zh-TW', { maximumFractionDigits: 2 }) + ' 次/秒';
-    refs.taken.textContent = number(state.damageTaken);
-    refs.pickups.textContent = number(state.pickupQty);
+    setHudText(refs.hitRate, combatRate === null ? '—' : combatRate.toLocaleString('zh-TW', { maximumFractionDigits: 2 }) + ' 次/秒');
+    setHudText(refs.taken, number(state.damageTaken));
+    setHudText(refs.pickups, number(state.pickupQty));
     renderMvpHistory();
     const initZ = state.initZenyMap[state.activeCharId] ?? state.curZeny, diff = state.curZeny - initZ;
     const money = state.hudNumberFormat === 'auto' ? (value) => value.toLocaleString('zh-TW') : number;
-    refs.zeny.textContent = `${money(state.curZeny)} Z (${diff >= 0 ? '+' : ''}${money(diff)})`;
-    refs.miss.textContent = `${number(state.missed)} 次`;
+    setHudText(refs.zeny, `${money(state.curZeny)} Z (${diff >= 0 ? '+' : ''}${money(diff)})`);
+    setHudText(refs.miss, `${number(state.missed)} 次`);
 
     if (state.lootRev !== state.renderedLootRev) {
       state.renderedLootRev = state.lootRev;

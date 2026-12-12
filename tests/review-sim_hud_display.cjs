@@ -52,6 +52,21 @@ const check = (label, assertion) => { assertion(); console.log('PASS ' + label);
 async function run() {
   const first = boot(), second = boot({ view: 'full', columns: 'two' });
   try {
+    check('三開節能：數值不變時十次刷新不重建統計，單項變動只改該項', () => {
+      first.state.paused=true;
+      first.updateHUD();
+      const observer=new first.w.MutationObserver(()=>{});
+      observer.observe(first.get('#pane-tel'),{subtree:true,childList:true,attributes:true});
+      for (let i=0;i<10;i++) first.updateHUD();
+      assert.equal(observer.takeRecords().length,0);
+      const before=first.state.curZeny;
+      first.state.curZeny=before+1;
+      first.updateHUD();
+      assert.deepEqual(Array.from(observer.takeRecords(),r=>r.target.id),['u-zeny']);
+      observer.disconnect();
+      first.state.curZeny=before;
+      first.state.paused=false;
+    });
     first.get('.ro-tab[data-t="cfg"]').click();
     check('九個分類可收合，右鍵設定可跨分頁同步，角色控制項隨面板停用', () => {
       const pane=first.get('#pane-cfg');

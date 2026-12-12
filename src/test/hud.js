@@ -97,8 +97,10 @@
     for (const row of rows) {
       const index = positions.get(row.dataset.roMetricSetting);
       row.querySelector('input').checked = index !== undefined;
-      row.querySelector('[data-ro-metric-move="-1"]').disabled = index === undefined || index === 0;
-      row.querySelector('[data-ro-metric-move="1"]').disabled = index === undefined || index === metrics.length - 1;
+      const up = row.querySelector('[data-ro-metric-move="-1"]'), down = row.querySelector('[data-ro-metric-move="1"]');
+      const first = index === undefined || index === 0, last = index === undefined || index === metrics.length - 1;
+      if (up.disabled !== first) up.disabled = first;
+      if (down.disabled !== last) down.disabled = last;
     }
     if (force || orderKey !== lastMetricOrderKey) {
       lastMetricOrderKey = orderKey;
@@ -120,7 +122,7 @@
     const loot = currentLootAutoControl();
     const lootSwitch = pane.querySelector('#c-loot-sync');
     lootSwitch.checked = Boolean(loot?.checked);
-    lootSwitch.disabled = !loot;
+    if (lootSwitch.disabled !== !loot) lootSwitch.disabled = !loot;
     pane.querySelector('#c-market-min').checked = mktPanel.querySelector('#roi-mkt-min').checked;
   }
 
@@ -983,6 +985,10 @@
     return Math.round(value).toLocaleString('zh-TW');
   }
 
+  function setHudText(el, value) {
+    if (el && el.textContent !== value) el.textContent = value;
+  }
+
   function updateHUD() {
     if (document.hidden || state.hudMin) return;
     syncHudSettings();
@@ -1007,26 +1013,26 @@
     const progress = document.getElementById('roi-craft-progress');
     if (progress) {
       const message = Date.now() - state.craftProgressAt < 30000 && state.craftProgress ? '最近回報：' + state.craftProgress : '';
-      progress.hidden = !message;
-      if (progress.textContent !== message) progress.textContent = message;
+      if (progress.hidden !== !message) progress.hidden = !message;
+      setHudText(progress, message);
     }
-    refs.name.textContent = state.activeCharName;
-    refs.time.textContent = `${state.paused ? '⏸️ ' : '⏱️ '}${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
-    refs.bexp.textContent = number(state.bexp / hrs);
-    refs.jexp.textContent = number(state.jexp / hrs);
-    refs.kph.textContent = `${number(state.kills / hrs)}/h (${number(state.kills)})`;
-    refs.total.textContent = number(state.dmgSum);
-    refs.peak.textContent = number(state.maxDmg);
-    refs.hits.textContent = number(state.hits);
+    setHudText(refs.name, state.activeCharName);
+    setHudText(refs.time, `${state.paused ? '⏸️ ' : '⏱️ '}${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`);
+    setHudText(refs.bexp, number(state.bexp / hrs));
+    setHudText(refs.jexp, number(state.jexp / hrs));
+    setHudText(refs.kph, `${number(state.kills / hrs)}/h (${number(state.kills)})`);
+    setHudText(refs.total, number(state.dmgSum));
+    setHudText(refs.peak, number(state.maxDmg));
+    setHudText(refs.hits, number(state.hits));
     const combatRate = combatHitMeter.rate;
-    refs.hitRate.textContent = combatRate === null ? '—' : combatRate.toLocaleString('zh-TW', { maximumFractionDigits: 2 }) + ' 次/秒';
-    refs.taken.textContent = number(state.damageTaken);
-    refs.pickups.textContent = number(state.pickupQty);
+    setHudText(refs.hitRate, combatRate === null ? '—' : combatRate.toLocaleString('zh-TW', { maximumFractionDigits: 2 }) + ' 次/秒');
+    setHudText(refs.taken, number(state.damageTaken));
+    setHudText(refs.pickups, number(state.pickupQty));
     renderMvpHistory();
     const initZ = state.initZenyMap[state.activeCharId] ?? state.curZeny, diff = state.curZeny - initZ;
     const money = state.hudNumberFormat === 'auto' ? (value) => value.toLocaleString('zh-TW') : number;
-    refs.zeny.textContent = `${money(state.curZeny)} Z (${diff >= 0 ? '+' : ''}${money(diff)})`;
-    refs.miss.textContent = `${number(state.missed)} 次`;
+    setHudText(refs.zeny, `${money(state.curZeny)} Z (${diff >= 0 ? '+' : ''}${money(diff)})`);
+    setHudText(refs.miss, `${number(state.missed)} 次`);
 
     if (state.lootRev !== state.renderedLootRev) {
       state.renderedLootRev = state.lootRev;
