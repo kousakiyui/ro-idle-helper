@@ -7,7 +7,7 @@
     notifyCooldown: 5000, notifyDuration: 5000,
     // Background UI, battle log and temporary character alerts.
     hudRefresh: 1500, charAlertExpiry: 600000, recentInteraction: 5000, pointerSample: 100,
-    activeRouter: 160, visibleRouter: 300, hiddenRouter: 700, textRouter: 1500,
+    activeRouter: 160, visibleRouter: 300, idleRouter: 600, hiddenRouter: 700, textRouter: 1500,
     activeLogFlush: 120, idleLogFlush: 250, alertRenderGap: 250,
     // MVP background and render cadence.
     mvpCaptureGap: 1000, mvpBackground: 15000, mvpRender: 30000,

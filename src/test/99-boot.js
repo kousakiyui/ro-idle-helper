@@ -18,11 +18,15 @@
   document.querySelectorAll(`li.${oldRowClass}`).forEach(row => row.classList.remove(oldRowClass));
   document.querySelectorAll('button[data-ro-lock]').forEach(button => button.classList.remove(...oldBadgeClasses));
   ensureHUD(); pollChars(); runPageRouter();
+  let lastHudTick = -Infinity;
   setInterval(() => {
     clearTransientCharAlerts(null, Date.now() - TIMING.charAlertExpiry);
     if (document.hidden) return;
+    const now = performance.now();
+    if (state.smartPower && !isActiveWindow() && now - lastHudTick < TIMING.hudRefresh * 1.8) return;
+    lastHudTick = now;
     ensureHUD(); updateHUD();
-    if (Date.now() - lastRouterAt > 1200) refreshRareHelper();
+    if (Date.now() - lastRouterAt > 1200) readFiberForUi(refreshRareHelper);
     const itemGroup = document.querySelector(lootItemGroupSelector);
     const lootAnchor = document.querySelector(lootOpenKoreSelector) ?? itemGroup;
     if (lootAnchor) lootSyncPanels.get(lootAnchor)?.(itemGroup);

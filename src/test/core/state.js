@@ -12,7 +12,7 @@
     missed: 0,
     sound: false, notify: false, moneyColor: true, itemHover: true, marketHover: true,
     stopAlerts: true, boxEntry: true, boxDeposit: true, marketCategories: true, marketAutoScan: true, marketQuickBuy: true, townScroll: true, priceSearch: true, smithEntry: true, rotationEntry: true,
-    hudAutoYield: true, quickEquip: true, cartShortcut: true, quickFavorites: true, refineMaster: true, partyMoveEntry: true, mvpBadge: true, itemMenu: true, menuMail: true, menuSearch: true, menuFavorite: true, menuBox: true, menuHammer: true, menuBatch: true, menuCopy: true,
+    smartPower: true, hudAutoYield: true, quickEquip: true, cartShortcut: true, quickFavorites: true, refineMaster: true, partyMoveEntry: true, mvpBadge: true, itemMenu: true, menuMail: true, menuSearch: true, menuFavorite: true, menuBox: true, menuHammer: true, menuBatch: true, menuCopy: true,
     whProtectPins: true, mvpMergeRoster: false, charAlerts: {}, whProtect: true, whAutoEquipCard: true,
     whMarks: {}, whAutoLocks: {}, customProtectWords: [],
     hudMin: false, hudPos: null, mktUpperFold: false,
@@ -82,7 +82,7 @@
   }
 
   const prefKeys = ['sound', 'notify', 'moneyColor', 'itemHover', 'marketHover', 'whProtectPins', 'mvpMergeRoster', 'whProtect',
-    'stopAlerts', 'boxEntry', 'boxDeposit', 'marketCategories', 'marketAutoScan', 'marketQuickBuy', 'townScroll', 'priceSearch', 'smithEntry', 'rotationEntry', 'hudAutoYield', 'quickEquip', 'cartShortcut', 'quickFavorites', 'refineMaster', 'partyMoveEntry', 'mvpBadge', 'itemMenu', 'menuMail', 'menuSearch', 'menuFavorite', 'menuBox', 'menuHammer', 'menuBatch', 'menuCopy', 'whAutoEquipCard', 'hudMin', 'hudPos', 'mktUpperFold', 'hudMetrics', 'hudCompactMetrics',
+    'stopAlerts', 'boxEntry', 'boxDeposit', 'marketCategories', 'marketAutoScan', 'marketQuickBuy', 'townScroll', 'priceSearch', 'smithEntry', 'rotationEntry', 'smartPower', 'hudAutoYield', 'quickEquip', 'cartShortcut', 'quickFavorites', 'refineMaster', 'partyMoveEntry', 'mvpBadge', 'itemMenu', 'menuMail', 'menuSearch', 'menuFavorite', 'menuBox', 'menuHammer', 'menuBatch', 'menuCopy', 'whAutoEquipCard', 'hudMin', 'hudPos', 'mktUpperFold', 'hudMetrics', 'hudCompactMetrics',
     'hudNumberFormat', 'charAttentionOnly', 'charAttentionFirst'];
   const prefValueSig = (value) => JSON.stringify(value ?? null);
   // 本頁最後一次與已存值同步時的各欄位；儲存時只寫入與此不同（本頁改過）的欄位。

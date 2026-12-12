@@ -324,14 +324,20 @@
           selectBtn.disabled = true;
           try {
             const usesNativeGuard = hasWarehouseGuard(f);
-            const lis = [...f.querySelectorAll('li')].filter(visible);
-            const verb = clean(lis[0]?.querySelector('input[type="checkbox"]')?.getAttribute('aria-label')).split(' ')[0];
+            const lis = [...f.querySelectorAll('li')];
+            const verb = clean(lis.find(visible)?.querySelector('input[type="checkbox"]')?.getAttribute('aria-label')).split(' ')[0];
             let cnt = warehouseTotal(f, verb === '賣掉' ? '直接賣掉' : verb);
             if (cnt == null) return;
-            for (const li of lis) {
+            for (let i = 0; i < lis.length; i++) {
+              if (i && i % 40 === 0) await sleep(0);
+              const li = lis[i];
               if (getEpoch() !== epoch || document.hidden || !f.isConnected) return;
+              if (!f.contains(li) || !visible(li)) continue;
               const cb = li.querySelector('input[type="checkbox"]');
               if (!cb || cb.disabled) continue;
+              const currentVerb = clean(cb.getAttribute('aria-label')).split(' ')[0];
+              if (currentVerb !== verb) return;
+              if (!cb.checked && cnt >= 100) continue;
               const id = warehouseItemId(li);
               const name = clean(li.querySelector('button[aria-label$="的物品資訊"]')?.textContent);
               if (!id || !name || !li.isConnected) continue;
@@ -361,7 +367,11 @@
       const list = f.querySelector(':scope > ul');
       if (!list) continue;
       for (const li of list.children) {
-        const cb = li.querySelector('input[type="checkbox"]'), nameBtn = li.querySelector('button[aria-label$="的物品資訊"]');
+        // 只索引 DOM 參照；React 可重用同一列，身分、勾選與保護原因每次重讀。
+        const cached = warehouseRowSignatures.get(li);
+        const control = (node, selector) => node && li.contains(node) && node.matches(selector) ? node : li.querySelector(selector);
+        const cb = control(cached?.cb, 'input[type="checkbox"]');
+        const nameBtn = control(cached?.nameBtn, 'button[aria-label$="的物品資訊"]');
         if (!cb || !nameBtn) continue;
         const id = warehouseItemId(li);
         if (!id) continue;
@@ -372,12 +382,14 @@
         if (reason && !reason.startsWith('遊戲保護：') && reason !== '舊版自選保護' && !instanceLockReasons.has(reason) && !state.whMarks[id] && !state.whAutoLocks[id]) { setWarehouseEntry('autoLocks', id, reason); }
         const saleChecked = reason && cb.checked && clean(cb.getAttribute('aria-label')).startsWith('賣掉 ');
         const signature = text => JSON.stringify([id, name, text, reason]);
-        if (!saleChecked && warehouseRowSignatures.get(li) === signature(txt) &&
+        let search = control(cached?.search, '[data-roi-wh-pin-search]');
+        let lBtn = control(cached?.lock, '[data-ro-lock]');
+        if (!saleChecked && cached?.signature === signature(txt) &&
             (li.dataset.roiWhLocked !== undefined) === Boolean(reason) &&
-            li.querySelector('[data-roi-wh-pin-search]') &&
-            li.querySelector('[data-ro-lock]')) continue;
-        if (!li.querySelector('[data-roi-wh-pin-search]')) {
-          const search = document.createElement('button');
+            search === cached.search && lBtn === cached.lock && cb === cached.cb && nameBtn === cached.nameBtn &&
+            lBtn.dataset.roiWhBadge === (reason ? 'lock' : 'unlock')) continue;
+        if (!search) {
+          search = document.createElement('button');
           search.type = 'button';
           search.textContent = '🔍';
           search.title = '跨城查價';
@@ -415,7 +427,6 @@
         if (saleChecked) cb.click();
         li.toggleAttribute('data-roi-wh-locked', locked);
 
-        let lBtn = li.querySelector('[data-ro-lock]');
         if (!lBtn) {
           lBtn = document.createElement('button');
           lBtn.type = 'button'; lBtn.dataset.roLock = id;
@@ -445,7 +456,7 @@
         if (lBtn.textContent !== lbl) lBtn.textContent = lbl;
         lBtn.disabled = reason.startsWith('遊戲保護：');
         lBtn.title = lBtn.disabled ? reason + '（請使用遊戲保護設定）' : locked ? `${name} (#${id})｜${reason}\n${reason === '舊版自選保護' ? '點擊移除此物品的舊版自選' : '點擊解鎖'}` : `點擊鎖定 ${name}`;
-        warehouseRowSignatures.set(li, signature(clean(li.textContent)));
+        warehouseRowSignatures.set(li, { signature: signature(clean(li.textContent)), cb, nameBtn, lock: lBtn, search });
       }
     }
   }

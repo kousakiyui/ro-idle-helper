@@ -26,7 +26,22 @@ const [card, gem] = document.querySelectorAll('li input[type=checkbox]');
 let ok = true; const check = (label, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + label); ok &&= cond; };
 api.refreshWarehouse();
 check('首輪：卡片自動上鎖', card.closest('li').hasAttribute('data-roi-wh-locked'));
+{
+const cardRow = card.closest('li');
+const lookup = cardRow.querySelector.bind(cardRow);
+let controlReads = 0;
+cardRow.querySelector = selector => {
+  if (/^(input|button|\[data-ro)/.test(selector)) controlReads++;
+  return lookup(selector);
+};
 api.refreshWarehouse();                       // 第二輪：簽名相同 → 略過
+check('倉庫穩定列不重查四個控制項', controlReads === 0);
+lookup('[data-ro-lock]').remove();
+lookup('[data-roi-wh-pin-search]').remove();
+api.refreshWarehouse();
+check('原生重繪後重建遺失的鎖與查價鈕', lookup('[data-ro-lock]')?.dataset.roiWhBadge === 'lock' && !!lookup('[data-roi-wh-pin-search]'));
+delete cardRow.querySelector;
+}
 card.checked = true;                          // 原生勾選（property 變更，無 DOM mutation，簽名不變）
 api.refreshWarehouse();
 check('簽名未變的鎖定列被勾「賣掉」→ 仍被取消', card.checked === false);

@@ -40,7 +40,7 @@
         if (status) status.textContent = '稀有掉落自動同步已關閉';
       }
     }
-    refreshRareHelper();
+    readFiberForUi(refreshRareHelper);
     syncHudSettings();
   }
   const isRareHeading = (s) => /^必撿稀有掉落\s*\(\s*\d+\s*項\s*\)$/.test(clean(s));
@@ -104,68 +104,59 @@
       if (!group) return null;
       items.push({ box, group });
     }
-    return items;
+    return { items, marker };
   }
 
   function getRareContext(root) {
-    const tree = currentFiberRoot(root);
-    if (!tree) return null;
-    const stack = [{ f: tree, p: null }];
-    let guard = 0;
-    while (stack.length && ++guard < 80000) {
-      const { f: node, p } = stack.pop();
-      if (!node) continue;
-      const props = node.memoizedProps;
-      const context = props?.draft && typeof props.update === 'function' && Array.isArray(props.monsterIds) ? props : p;
-      if (node.stateNode === root) {
-        if (!context) return null;
-        const entries = [], todo = [{ f: node, id: null }];
-        while (todo.length) {
-          const x = todo.pop();
-          const id = x.f.type === 'label' && /^\d+$/.test(x.f.key || '') ? Number(x.f.key) : x.id;
-          if (x.f.stateNode?.matches?.('input[type="checkbox"]')) entries.push({ box: x.f.stateNode, id });
-          for (let c = x.f.child; c; c = c.sibling) todo.push({ f: c, id });
-        }
-        return { p: context, entries };
-      }
-      if (node.sibling) stack.push({ f: node.sibling, p });
-      if (node.child) stack.push({ f: node.child, p: context });
-    }
-    return null;
+    // 只需已提交的上層設定，不必另建整份掉落物 Fiber 索引。
+    const p = getCommittedProps(root, props => props.draft && typeof props.update === 'function' && Array.isArray(props.monsterIds));
+    return p ? { p } : null;
   }
 
   function fastSelectRare(root, group, next) {
     const rs = scanRareItems(root);
     const statusSpan = rarePanels.get(root)?.querySelector('[data-ro-rare-status]');
     if (!rs) { if (statusSpan) statusSpan.textContent = '⚠️ 無法辨識本圖與其他地圖的掉落'; return false; }
+    const actor = state.activeCharId;
     let changed = 0;
-    let rows = rs;
-    while (rows) {
-      const current = group === 'sync'
-        ? rows.find((r) => r.group !== 'here' && r.box.checked) ?? rows.find((r) => r.group === 'here' && !r.box.checked)
-        : rows.find((r) => r.group === group && r.box.checked !== next);
-      if (!current) break;
-      const desired = group === 'sync' ? current.group === 'here' : next;
-      if (changed >= rs.length + 5 || !current.box.isConnected) {
+    const needsChange = r => (group === 'sync' || r.group === group) &&
+      r.box.checked !== (group === 'sync' ? r.group === 'here' : next);
+    let snapshot = rs;
+    while (snapshot) {
+      const { items, marker } = snapshot;
+      if (!items.some(needsChange)) break;
+      const work = group === 'sync' ? items.filter(r => r.group === 'away').concat(items.filter(r => r.group === 'here')) : items;
+      const before = changed;
+      for (const row of work) {
+        const { box } = row;
+        // 原生取消可直接刪列。僅當待處理節點被替換或分界移動，才提前重建快照。
+        if (state.activeCharId !== actor || !root.isConnected || !root.contains(box) || (marker && (!root.contains(marker) ||
+            !isRareBoundary(marker.textContent) ||
+            Boolean(marker.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING) !== (row.group === 'away')))) break;
+        if (!needsChange(row)) continue;
+        if (changed >= rs.items.length + 5) break;
+        if (box.disabled) {
+          if (statusSpan) statusSpan.textContent = '⚠️ 有無法勾選的道具，請檢查清單';
+          return false;
+        }
+        box.click();
+        changed++;
+        if (root.contains(box) && needsChange(row)) {
+          if (statusSpan) statusSpan.textContent = '⚠️ 遊戲未接受勾選，請檢查清單';
+          return false;
+        }
+      }
+      if (!root.isConnected || state.activeCharId !== actor || changed === before) {
         if (statusSpan) statusSpan.textContent = '⚠️ 遊戲清單已變動，請重試';
         return false;
       }
-      if (current.box.disabled) {
-        if (statusSpan) statusSpan.textContent = '⚠️ 有無法勾選的道具，請檢查清單';
-        return false;
-      }
-      current.box.click();
-      if (current.box.isConnected && current.box.checked !== desired) {
-        if (statusSpan) statusSpan.textContent = '⚠️ 遊戲未接受勾選，請檢查清單';
-        return false;
-      }
-      changed++;
-      rows = scanRareItems(root);
+      snapshot = scanRareItems(root);
     }
-    if (!rows) {
+    if (!snapshot) {
       if (statusSpan) statusSpan.textContent = '⚠️ 無法辨識更新後的掉落清單';
       return false;
     }
+    const rows = snapshot.items;
     const selected = rows.filter((r) => r.box.checked).length;
     if (statusSpan) statusSpan.textContent = `✅ 已調整 ${changed} 項，目前勾選 ${selected} 項；請按「套用設定」`;
     return true;
@@ -196,7 +187,7 @@
       if (rareAutoMap) {
         const context = getRareContext(root);
         if (context) {
-          const mapSig = JSON.stringify([context.p.draft.lockMap, context.p.monsterIds]);
+          const mapSig = JSON.stringify([state.activeCharId, context.p.draft.lockMap, context.p.monsterIds]);
           if (rareLastMap.get(root) !== mapSig) {
             if (fastSelectRare(root, 'sync', true)) rareLastMap.set(root, mapSig);
           }
