@@ -3621,6 +3621,7 @@
   function syncRefineProgress() {
     if (document.hidden) return;
     const panel = document.querySelector('[data-roi-supply]');
+    panel?.syncRefineLock?.(supplySession);
     const startBtn = panel?.querySelector('[data-start]');
     if (startBtn) startBtn.disabled = Boolean(supplySession);
     const previous = document.querySelector('[data-roi-refine-progress]');
@@ -3816,7 +3817,8 @@
 
     const existing = inv.filter(x => x.itemId === id && refineFilterMatch(x, filters, wornSet) &&
       (((x.refine || 0) >= min && (x.refine || 0) <= max) || filters.continuingUids?.has(x.uid)) && (x.refine || 0) < target)
-      .sort((a, b) => (b.refine || 0) - (a.refine || 0) || a.uid - b.uid);
+      .sort((a, b) => (b.refine || 0) - (a.refine || 0) || a.uid - b.uid)
+      .slice(0, filters.maxItems ?? Infinity);
 
     if (source === 'backpack') {
       if (!existing.length) return null;
@@ -3861,6 +3863,7 @@
     if (existing.length && !best) return null;
     const incoming = [];
     for (const x of warehouseCandidates) {
+      if (existing.length + incoming.length >= filters.maxItems) break;
       const nextNeeds = new Map(needs);
       const nextPrice = addCost(x, nextNeeds, price);
       const nextIncoming = [...incoming, x];
@@ -3994,10 +3997,22 @@
     }
     return command;
   }
+  function refineStopLimits({stopReached = 0, stopBroken = 0}) {
+    if (![stopReached, stopBroken].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 9999)) {
+      throw Error('停手件數請填 0～9999 的整數，留空或 0 代表不限');
+    }
+    const note = [stopReached && '達標 ' + stopReached + ' 件', stopBroken && '損壞 ' + stopBroken + ' 件']
+      .filter(Boolean).join('或');
+    return { stopReached, stopBroken, note };
+  }
   async function supplyRun(ctx, opts, status) {
     if (!ctx || hasActiveOperation()) throw Error('其他操作進行中');
+    const limits = refineStopLimits(opts);
+    // 原生 same 一次會處理整組，收到回執時已無法在指定件數停下來。
+    if (limits.note && !opts.skill) opts = { ...opts, mode: 'one' };
+    const limitWarning = limits.note ? '\n本輪逐件精煉，' + limits.note + '即停手。' : '';
     const actor = Number(state.activeCharId), epoch = refineIdentityEpoch, map = ctx.s.mapId, name = ctx.s.character.name;
-    const session = { stop: false, actor, epoch, background: opts.background === true, pageLeft: false };
+    const session = { stop: false, actor, epoch, background: opts.background === true, pageLeft: false, limits };
     const foregroundHost = session.background ? null : ctx.host;
     ctx = null;
     supplySession = session;
@@ -4062,7 +4077,7 @@
       const quantitiesBefore = new Map();
       for (const item of ready.inventory) quantitiesBefore.set(item.itemId, (quantitiesBefore.get(item.itemId) || 0) + item.qty);
       const phase = cmd.type === 'storageWithdraw' ? '領倉' : '精煉';
-      status('等待伺服器回應 · ' + phase);
+      status('等待伺服器回應 · ' + phase + ' +' + opts.target + '｜' + summaryText());
       let res;
       try {
         res = await partyCommand(actor, cmd, view.commandRevision);
@@ -4085,7 +4100,6 @@
       check();
       return snapshot;
     };
-    let count = 0;
     const totals = { success: 0, broken: 0, reached: 0, attempts: 0 };
     const filters = {
       includeWorn: Boolean(opts.includeWorn),
@@ -4094,7 +4108,19 @@
       includeForged: Boolean(opts.includeForged),
     };
     const summaryText = (left = 0) =>
-      `成功 ${totals.success}、損壞 ${totals.broken}、達標 ${totals.reached}` + (left > 0 ? `、剩餘 ${left} 件` : '');
+      `成功 ${totals.success}、損壞 ${totals.broken}、達標 ${totals.reached}` + (left > 0 ? `、待處理 ${left} 件` : '') +
+      (totals.attempts ? ' · 已精煉 ' + totals.attempts + ' 次' : '') +
+      (limits.note ? ' · ' + limits.note + '即停' : '');
+    const remainingItems = () => Math.min(
+      limits.stopReached ? limits.stopReached - totals.reached : Infinity,
+      limits.stopBroken ? limits.stopBroken - totals.broken : Infinity
+    );
+    const reachedLimit = () => {
+      if (remainingItems() > 0) return false;
+      const reason = limits.stopBroken && totals.broken >= limits.stopBroken ? '已達損壞上限' : '已達目標件數';
+      status('已完成 · ' + reason + '，已停手｜' + summaryText());
+      return true;
+    };
     try {
       status('正在準備精煉');
       let s = await read();
@@ -4113,6 +4139,8 @@
             }
           }
           filters.continuingUids = new Set(continuingTargets.keys());
+          // 只為下一次可能停手前的件數備料，不先把整倉同款領出。
+          filters.maxItems = remainingItems();
           const batch = supplyPlan(refinePack, storage, s, opts.id, opts.min, opts.max, opts.target, opts.enriched, null, opts.source, filters);
           if (!batch) {
             const reason = supplyDiagnose(refinePack, storage, s, opts.id, opts.min, opts.max, opts.target, opts.enriched, opts.source, filters);
@@ -4145,7 +4173,7 @@
             const partialNote = batch.partial ? '（依負重與庫存分批自動補料）' : '';
             const method = opts.mode === 'one' ? '逐件' : '批量';
             const sourceLabel = opts.source === 'backpack' ? method+'精煉身上裝備 ' : '循環領取並'+method+'精煉 ';
-            if (!confirm(`${sourceLabel}${refinePack.items.get(opts.id).name} 衝到 +${opts.target}。\n本批共 ${batch.equipment.length} 件（${specSummary}），需 ${ore}、最多 ${batch.price} Zeny${feeNote}${partialNote}。超過安全值可能損壞。繼續？`)) {
+            if (!confirm(`${sourceLabel}${refinePack.items.get(opts.id).name} 衝到 +${opts.target}。${limitWarning}\n本批共 ${batch.equipment.length} 件（${specSummary}），需 ${ore}、最多 ${batch.price} Zeny${feeNote}${partialNote}。超過安全值可能損壞。繼續？`)) {
               session.stop = true; status('已取消精煉'); return;
             }
             confirmed = true;
@@ -4199,10 +4227,12 @@
                 }
               }
               if (refineTo) {
-                if (refineTo.target !== opts.target || !['done','cap','material','zeny','broke','error'].includes(refineTo.stop) ||
+                if (refineTo.target !== opts.target || (refineTo.itemId != null && refineTo.itemId !== opts.id) ||
+                    (refineTo.pieces != null && refineTo.pieces !== beforeActive.size) ||
+                    !['done','cap','material','zeny','broke','error'].includes(refineTo.stop) ||
                     ![refineTo.attempts,refineTo.success,refineTo.broken,refineTo.reached,refineTo.left]
                       .every(n => Number.isSafeInteger(n) && n >= 0) ||
-                    refineTo.success > refineTo.attempts || refineTo.broken !== stepBroken ||
+                    refineTo.success + refineTo.broken > refineTo.attempts || refineTo.broken !== stepBroken ||
                     refineTo.reached !== stepReached || refineTo.left !== left) {
                   throw Error('原版精煉回報與裝備結果不符，請核對本批裝備');
                 }
@@ -4217,12 +4247,14 @@
                 totals.broken += stepBroken;
                 totals.reached += stepReached;
               }
-              count += stepReached + stepBroken;
               for (const uid of continuingTargets.keys()) {
                 const item = s.inventory.find(x => x.uid === uid);
                 if (!item || (item.refine || 0) >= opts.target) continuingTargets.delete(uid);
               }
-              status(`批量精煉｜${summaryText(left)}`);
+              status((opts.mode === 'one' ? '逐件精煉' : '批量精煉') + '｜' + summaryText(left));
+              check();
+              if (refineTo?.stop === 'error') throw Error(refineTo.reason || '精煉未完成');
+              if (reachedLimit()) return;
 
               if (refineTo?.stop === 'cap') {
                 if (stepSuccess + stepBroken === 0) throw Error('批量上限回報未確認進度，已停止');
@@ -4231,16 +4263,18 @@
               }
               if (refineTo?.stop === 'material') {
                 if (opts.source === 'backpack' && batch.partial && left > 0) {
+                  if (!stepSuccess && !stepBroken && beforeActive.size === left && batch.picks.length) {
+                    throw Error('補料後仍未確認精煉進度，已停止以免重複領取');
+                  }
                   check();
                   replenishNeeded = true;
                   break;
                 }
-                throw Error(`材料不足（${refineTo.reason || '礦石已用完'}）｜${summaryText(left)}`);
+                throw Error(`材料不足（${refineTo.reason || '礦石已用完'}）`);
               }
-              if (refineTo?.stop === 'zeny') throw Error(`Zeny 不足（${refineTo.reason || '費用不足'}）｜${summaryText(left)}`);
-              if (refineTo?.stop === 'broke') throw Error(`裝備損壞並依規則停止｜${summaryText(left)}`);
-              if (refineTo?.stop === 'error') throw Error(`${refineTo.reason || '精煉未完成'}｜${summaryText(left)}`);
-              if (left > 0) throw Error(`精煉結果不明或部分完成｜${summaryText(left)}，請核對費用、材料與裝備資格`);
+              if (refineTo?.stop === 'zeny') throw Error(`Zeny 不足（${refineTo.reason || '費用不足'}）`);
+              if (refineTo?.stop === 'broke') throw Error('裝備損壞並依規則停止');
+              if (left > 0) throw Error('精煉結果不明或部分完成，請核對費用、材料與裝備資格');
               check();
               break;
             }
@@ -4264,17 +4298,18 @@
       const smithDesc = opts.repeat
         ? `神工匠平均輪流精煉 ${queue.length} 件武器衝到 +${opts.target}`
         : `神工匠精煉 ${queue.length} 件武器（各 +1 次即停）`;
-      if (!confirm(reserveNote + smithDesc + '，失敗可能損壞裝備與插卡。繼續？')) {
+      if (!confirm(reserveNote + smithDesc + '，失敗可能損壞裝備與插卡。' + limitWarning + '繼續？')) {
         session.stop = true; status('已取消精煉'); return;
       }
       const finished = new Set();
       const restockAll = async (priorityOre = null) => {
         if (!opts.restock) return;
-        const missing = skillRestockNeeds(refinePack, s, queue, finished, opts);
+        const nextQueue = queue.slice(0, remainingItems());
+        const missing = skillRestockNeeds(refinePack, s, nextQueue, finished, opts);
         if (!missing.size) return;
         const { storage } = await partyApiJson('/api/storage');
         s = await read();
-        const plan = skillRestockPlan(refinePack, storage, s, queue, finished, opts, priorityOre);
+        const plan = skillRestockPlan(refinePack, storage, s, nextQueue, finished, opts, priorityOre);
         if (plan?.picks.length) s = await command({ type: 'storageWithdraw', items: plan.picks });
       };
       await restockAll();
@@ -4300,7 +4335,7 @@
         const qty = () => s.inventory.filter(x => x.itemId === ore).reduce((n, x) => n + x.qty, 0);
         if (!qty() && opts.restock) {
           const { storage } = await partyApiJson('/api/storage'); s = await read();
-          const plan = skillRestockPlan(refinePack, storage, s, [uid, ...queue], finished, opts, ore);
+          const plan = skillRestockPlan(refinePack, storage, s, [uid, ...queue].slice(0, remainingItems()), finished, opts, ore);
           if (plan?.picks.length) s = await command({ type: 'storageWithdraw', items: plan.picks });
         }
         if (!qty()) throw Error('精煉材料不足');
@@ -4317,6 +4352,7 @@
           outcome = classifySkillRefine(s, uid, expectedSpec, level, ore, before, false);
         }
         const result = s.inventory.find(x => x.uid === uid);
+        if (outcome !== 'unknown') totals.attempts++;
         if (outcome === 'success') {
           totals.success++;
           if (result.refine >= opts.target) totals.reached++;
@@ -4336,10 +4372,11 @@
               }
             }
           }
-          if (!opts.keepGoing) throw Error('武器精煉失敗');
         }
-        status('已處理 ' + (++count) + ' 次 · 成功 '+totals.success+'、損壞 '+totals.broken);
         check();
+        if (reachedLimit()) return;
+        if (outcome !== 'success' && !opts.keepGoing) throw Error('武器精煉失敗');
+        status('神工匠 +' + opts.target + '｜' + summaryText(queue.length));
       }
       const lastCount = [...survivorsPerSpec.values()].filter(count => count === 1).length;
       status('已完成 · ' + (lastCount ? '保留最後武器 ' + lastCount + ' 件' : '所選武器已處理完畢') + ' · ' + summaryText());
@@ -4429,6 +4466,12 @@
               '<label class="roi-rf-chip"><input type="checkbox" data-continue checked>失敗繼續下一件</label>' +
               '<label class="roi-rf-chip" title="本輪同規格武器都可精練；損壞到只剩一把時停手"><input type="checkbox" data-keep-one>同規格剩最後 1 件時停手</label>' +
             '</div>' +
+            '<div class="roi-rf-row" data-limits>' +
+              '<span class="roi-rf-lbl">自動停手</span>' +
+              '<label class="roi-rf-field">達標<input data-stop-reached type="number" min="0" max="9999" step="1" inputmode="numeric" placeholder="不限">件</label>' +
+              '<label class="roi-rf-field">損壞<input data-stop-broken type="number" min="0" max="9999" step="1" inputmode="numeric" placeholder="不限">件</label>' +
+              '<span class="roi-rf-lbl" data-stop-hint>留空或 0 不限，任一條件達成即停</span>' +
+            '</div>' +
             '<div class="roi-rf-actions">' +
               '<button type="button" class="roi-btn roi-btn-primary roi-rf-btn" data-start>領料並精煉</button>' +
               '<button type="button" class="roi-btn roi-btn-danger roi-rf-btn" data-stop>停止</button>' +
@@ -4451,13 +4494,35 @@
         else if (supplySession) el.dataset.state = 'running';
         else delete el.dataset.state;
       };
-      const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message, true);}};
+      const invoke=fn=>async()=>{
+        try { await fn(); }
+        catch(error) {
+          const message='已停止 · '+error.message;
+          if (!panel.querySelector('[role=status]').textContent.startsWith(message+' · ')) status(message, true);
+        }
+      };
       const preferences = readRefinePreferences(state.activeCharId);
       const mode = get('refine-mode');
       mode.value = preferences.mode;
       const background = get('roi-refine-background');
       background.checked = preferences.background;
       let currentMode = mode.value, hammerUid = null, smithSeq = 0;
+      const readLimits=()=>{
+        const value = el => el.validity.badInput ? NaN : Number(el.value);
+        return refineStopLimits({stopReached:value(get('stop-reached')),stopBroken:value(get('stop-broken'))});
+      };
+      const updateLimits=()=>{
+        const hint = get('stop-hint');
+        try {
+          const {note}=readLimits();
+          hint.textContent=note ? (mode.value==='same'?'本輪自動改為逐件，':'逐件精煉，') + note + '即停' : '留空或 0 不限，任一條件達成即停';
+          hint.dataset.active=String(!!note);
+        } catch(error) {
+          hint.textContent=error.message;
+          hint.dataset.active='true';
+        }
+      };
+      get('stop-reached').oninput=get('stop-broken').oninput=updateLimits;
       const savePreferences=()=>{
         if (panel.dataset.actor !== String(state.activeCharId)) return;
         if (supplySession) {
@@ -4477,6 +4542,20 @@
       };
       background.onchange=savePreferences;
       const source = get('source');
+      let lockedFor;
+      panel.syncRefineLock=session=>{
+        if (lockedFor===session) return;
+        lockedFor=session;
+        for (const control of panel.querySelectorAll('input,select,[data-load]')) {
+          control.disabled=!!session || (control===source && mode.value==='smith');
+        }
+        get('stop').disabled=!session || session.actor!==Number(panel.dataset.actor);
+        if (session?.actor===Number(panel.dataset.actor) && session.limits) {
+          get('stop-reached').value=session.limits.stopReached || '';
+          get('stop-broken').value=session.limits.stopBroken || '';
+          updateLimits();
+        }
+      };
       const search = get('search');
       const icon = panel.querySelector('.roi-rf-icon');
       let loadedItems = [], loadedWorn = null, availableIds = [], loadSeq = 0, activeSource = source.value;
@@ -4587,10 +4666,16 @@
         get('start').textContent = source.value === 'warehouse' ? '領料並精煉' : '身上裝備精煉';
         void loadChoices();
       };
-      const stopRun = () => { if (supplySession) supplySession.stop = true; };
+      const stopRun = () => {
+        if (supplySession?.actor === Number(panel.dataset.actor) && supplySession.actor === Number(state.activeCharId)) {
+          supplySession.stop = true;
+          status('停止中，等待已送出的操作回覆');
+        }
+      };
       get('stop').onclick = stopRun;
       const applyMethod = async () => {
         const smith = mode.value==='smith';
+        updateLimits();
         currentMode=mode.value;
         get('smith').hidden=!smith;
         get('rich').closest('label').hidden=smith;
@@ -4625,12 +4710,16 @@
       };
       get('start').onclick=invoke(async()=>{
         if(supplySession) return;
+        const {stopReached,stopBroken,note}=readLimits();
         const opts={mode:mode.value,background:background.checked,source:source.value,id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked,...readFilters()};
+        if(note && opts.mode==='same') opts.mode='one';
+        opts.stopReached=stopReached;
+        opts.stopBroken=stopBroken;
         if(!opts.id || ![opts.min,opts.max,opts.target].every(Number.isInteger) || opts.target<1 || opts.target>10 || opts.min<0 || opts.max>9 || opts.max<opts.min || opts.min>=opts.target) throw Error('請先讀取裝備並確認精煉範圍');
         const bag=readBackpackContext(true);
+        if(!bag || panel.dataset.actor!==String(state.activeCharId) || !panel.isConnected) throw Error('無法確認目前角色');
         const startBtn=get('start');
         if(mode.value==='smith') {
-          if(!bag || panel.dataset.actor!==String(state.activeCharId)) throw Error('無法確認目前角色');
           const skill=bag.s.character.skills?.WS_WEAPONREFINE || 0;
           if(!skill || opts.target>skill || refinePack?.items.get(opts.id)?.weaponType==null)
             throw Error('請確認武器與技能可達目標');
@@ -4642,7 +4731,7 @@
           const singleUid=strategy==='single' ? (uids.includes(hammerUid)?hammerUid:uids[0]) : null;
           startBtn.disabled=true;
           try {
-            await beginSupplyRun(bag,{skill:true,background:opts.background,uids,singleUid,keepOne:get('keep-one').checked,
+            await beginSupplyRun(bag,{skill:true,background:opts.background,uids,singleUid,stopReached,stopBroken,keepOne:get('keep-one').checked,
               target:opts.target,repeat:strategy==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
           } finally {
             startBtn.disabled=Boolean(supplySession);
@@ -6350,6 +6439,8 @@
       .roi-rf-body :is(select, input[type="search"], input[type="number"]):focus-visible { outline:1.5px solid var(--roi-info); outline-offset:-1px; border-color:var(--roi-info); }
       .roi-rf-body input[type="search"] { flex:0 1 150px; min-width:110px; }
       .roi-rf-body input[type="number"] { width:44px; text-align:center; padding:0 3px; font-variant-numeric:tabular-nums; }
+      .roi-rf-body [data-limits] input { width:66px; }
+      .roi-rf-body [data-stop-hint][data-active="true"] { color:var(--roi-warning); }
       .roi-rf-body input[type="number"]:disabled { opacity:.5; cursor:not-allowed; }
       .roi-rf-body input[type="checkbox"] { margin:0; accent-color:var(--roi-info); cursor:pointer; }
       .roi-rf-chip { display:inline-flex; align-items:center; gap:4px; min-height:26px; padding:2px 9px; border-radius:999px; border:1px solid var(--roi-edge-soft); background:var(--roi-inset); color:var(--roi-text); font-size:11.5px; line-height:1.4; white-space:nowrap; cursor:pointer; user-select:none; transition:background .15s ease, border-color .15s ease, color .15s ease; }

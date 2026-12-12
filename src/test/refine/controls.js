@@ -48,6 +48,12 @@
               '<label class="roi-rf-chip"><input type="checkbox" data-continue checked>失敗繼續下一件</label>' +
               '<label class="roi-rf-chip" title="本輪同規格武器都可精練；損壞到只剩一把時停手"><input type="checkbox" data-keep-one>同規格剩最後 1 件時停手</label>' +
             '</div>' +
+            '<div class="roi-rf-row" data-limits>' +
+              '<span class="roi-rf-lbl">自動停手</span>' +
+              '<label class="roi-rf-field">達標<input data-stop-reached type="number" min="0" max="9999" step="1" inputmode="numeric" placeholder="不限">件</label>' +
+              '<label class="roi-rf-field">損壞<input data-stop-broken type="number" min="0" max="9999" step="1" inputmode="numeric" placeholder="不限">件</label>' +
+              '<span class="roi-rf-lbl" data-stop-hint>留空或 0 不限，任一條件達成即停</span>' +
+            '</div>' +
             '<div class="roi-rf-actions">' +
               '<button type="button" class="roi-btn roi-btn-primary roi-rf-btn" data-start>領料並精煉</button>' +
               '<button type="button" class="roi-btn roi-btn-danger roi-rf-btn" data-stop>停止</button>' +
@@ -70,13 +76,35 @@
         else if (supplySession) el.dataset.state = 'running';
         else delete el.dataset.state;
       };
-      const invoke=fn=>async()=>{try{await fn();}catch(error){status('已停止 · '+error.message, true);}};
+      const invoke=fn=>async()=>{
+        try { await fn(); }
+        catch(error) {
+          const message='已停止 · '+error.message;
+          if (!panel.querySelector('[role=status]').textContent.startsWith(message+' · ')) status(message, true);
+        }
+      };
       const preferences = readRefinePreferences(state.activeCharId);
       const mode = get('refine-mode');
       mode.value = preferences.mode;
       const background = get('roi-refine-background');
       background.checked = preferences.background;
       let currentMode = mode.value, hammerUid = null, smithSeq = 0;
+      const readLimits=()=>{
+        const value = el => el.validity.badInput ? NaN : Number(el.value);
+        return refineStopLimits({stopReached:value(get('stop-reached')),stopBroken:value(get('stop-broken'))});
+      };
+      const updateLimits=()=>{
+        const hint = get('stop-hint');
+        try {
+          const {note}=readLimits();
+          hint.textContent=note ? (mode.value==='same'?'本輪自動改為逐件，':'逐件精煉，') + note + '即停' : '留空或 0 不限，任一條件達成即停';
+          hint.dataset.active=String(!!note);
+        } catch(error) {
+          hint.textContent=error.message;
+          hint.dataset.active='true';
+        }
+      };
+      get('stop-reached').oninput=get('stop-broken').oninput=updateLimits;
       const savePreferences=()=>{
         if (panel.dataset.actor !== String(state.activeCharId)) return;
         if (supplySession) {
@@ -96,6 +124,20 @@
       };
       background.onchange=savePreferences;
       const source = get('source');
+      let lockedFor;
+      panel.syncRefineLock=session=>{
+        if (lockedFor===session) return;
+        lockedFor=session;
+        for (const control of panel.querySelectorAll('input,select,[data-load]')) {
+          control.disabled=!!session || (control===source && mode.value==='smith');
+        }
+        get('stop').disabled=!session || session.actor!==Number(panel.dataset.actor);
+        if (session?.actor===Number(panel.dataset.actor) && session.limits) {
+          get('stop-reached').value=session.limits.stopReached || '';
+          get('stop-broken').value=session.limits.stopBroken || '';
+          updateLimits();
+        }
+      };
       const search = get('search');
       const icon = panel.querySelector('.roi-rf-icon');
       let loadedItems = [], loadedWorn = null, availableIds = [], loadSeq = 0, activeSource = source.value;
@@ -206,10 +248,16 @@
         get('start').textContent = source.value === 'warehouse' ? '領料並精煉' : '身上裝備精煉';
         void loadChoices();
       };
-      const stopRun = () => { if (supplySession) supplySession.stop = true; };
+      const stopRun = () => {
+        if (supplySession?.actor === Number(panel.dataset.actor) && supplySession.actor === Number(state.activeCharId)) {
+          supplySession.stop = true;
+          status('停止中，等待已送出的操作回覆');
+        }
+      };
       get('stop').onclick = stopRun;
       const applyMethod = async () => {
         const smith = mode.value==='smith';
+        updateLimits();
         currentMode=mode.value;
         get('smith').hidden=!smith;
         get('rich').closest('label').hidden=smith;
@@ -244,12 +292,16 @@
       };
       get('start').onclick=invoke(async()=>{
         if(supplySession) return;
+        const {stopReached,stopBroken,note}=readLimits();
         const opts={mode:mode.value,background:background.checked,source:source.value,id:+get('item').value,min:+get('min').value,max:+get('max').value,target:+get('target').value,enriched:get('rich').checked,...readFilters()};
+        if(note && opts.mode==='same') opts.mode='one';
+        opts.stopReached=stopReached;
+        opts.stopBroken=stopBroken;
         if(!opts.id || ![opts.min,opts.max,opts.target].every(Number.isInteger) || opts.target<1 || opts.target>10 || opts.min<0 || opts.max>9 || opts.max<opts.min || opts.min>=opts.target) throw Error('請先讀取裝備並確認精煉範圍');
         const bag=readBackpackContext(true);
+        if(!bag || panel.dataset.actor!==String(state.activeCharId) || !panel.isConnected) throw Error('無法確認目前角色');
         const startBtn=get('start');
         if(mode.value==='smith') {
-          if(!bag || panel.dataset.actor!==String(state.activeCharId)) throw Error('無法確認目前角色');
           const skill=bag.s.character.skills?.WS_WEAPONREFINE || 0;
           if(!skill || opts.target>skill || refinePack?.items.get(opts.id)?.weaponType==null)
             throw Error('請確認武器與技能可達目標');
@@ -261,7 +313,7 @@
           const singleUid=strategy==='single' ? (uids.includes(hammerUid)?hammerUid:uids[0]) : null;
           startBtn.disabled=true;
           try {
-            await beginSupplyRun(bag,{skill:true,background:opts.background,uids,singleUid,keepOne:get('keep-one').checked,
+            await beginSupplyRun(bag,{skill:true,background:opts.background,uids,singleUid,stopReached,stopBroken,keepOne:get('keep-one').checked,
               target:opts.target,repeat:strategy==='target',restock:get('restock').checked,keepGoing:get('continue').checked},status);
           } finally {
             startBtn.disabled=Boolean(supplySession);

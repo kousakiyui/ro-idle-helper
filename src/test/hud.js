@@ -399,6 +399,8 @@
       .roi-rf-body :is(select, input[type="search"], input[type="number"]):focus-visible { outline:1.5px solid var(--roi-info); outline-offset:-1px; border-color:var(--roi-info); }
       .roi-rf-body input[type="search"] { flex:0 1 150px; min-width:110px; }
       .roi-rf-body input[type="number"] { width:44px; text-align:center; padding:0 3px; font-variant-numeric:tabular-nums; }
+      .roi-rf-body [data-limits] input { width:66px; }
+      .roi-rf-body [data-stop-hint][data-active="true"] { color:var(--roi-warning); }
       .roi-rf-body input[type="number"]:disabled { opacity:.5; cursor:not-allowed; }
       .roi-rf-body input[type="checkbox"] { margin:0; accent-color:var(--roi-info); cursor:pointer; }
       .roi-rf-chip { display:inline-flex; align-items:center; gap:4px; min-height:26px; padding:2px 9px; border-radius:999px; border:1px solid var(--roi-edge-soft); background:var(--roi-inset); color:var(--roi-text); font-size:11.5px; line-height:1.4; white-space:nowrap; cursor:pointer; user-select:none; transition:background .15s ease, border-color .15s ease, color .15s ease; }

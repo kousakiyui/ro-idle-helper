@@ -116,6 +116,64 @@ async function partialContinuation(){
   await skill({outcome:'missingDirect',background:true});
   await native('same');await native('one');await native('same',true);
   await partialContinuation();
+  // 封包只處理一件，損壞與達標是獨立上限；每件的多次升階不可當達標件數。
+  for (const smith of [false,true]) for (const breakFirst of [false,true]) {
+    const f=fixture(), c=f.context;
+    let warning='',probes=0;
+    c.confirm=text=>{warning=text;return true;};
+    c.partyCommand=async(_,cmd)=>{
+      assert.match(warning,/逐件精煉，達標 1 件或損壞 1 件即停/);
+      assert.equal(cmd.uid,10);
+      if(!smith) assert.equal(cmd.scope,'one');
+      f.sent.push(cmd);
+      const index=f.s.inventory.findIndex(x=>x.uid===cmd.uid);
+      if(breakFirst) f.s.inventory.splice(index,1);
+      else f.s.inventory[index].refine+=smith?1:2;
+      f.s.inventory[0].qty-=smith||breakFirst?1:2;
+      return {view:f.view(),refineTo:smith?undefined:{itemId:10,target:2,pieces:1,attempts:breakFirst?1:2,
+        success:breakFirst?0:2,broken:Number(breakFirst),reached:Number(!breakFirst),left:0,stop:'done'}};
+    };
+    // 神工匠平均輪流，兩件同階，首件升級後剛好達標。
+    if(smith && !breakFirst) f.s.inventory[1].refine=f.s.inventory[2].refine=1;
+    const init=c.partyApiJson;
+    c.partyApiJson=async path=>{if(path==='/api/storage')probes++;return init(path);};
+    await c.supplyRun({s:f.s,host:f.host},{skill:smith,uids:[10,11],id:10,min:0,max:1,mode:'same',source:'backpack',
+      target:2,keepGoing:true,repeat:true,stopReached:1,stopBroken:1},m=>f.messages.push(m));
+    assert.equal(f.sent.length,1);assert.ok(probes<=1,'停手後不再領倉');
+    assert.match(f.messages.at(-1),breakFirst?/已達損壞上限.*損壞 1、達標 0/:/已達目標件數.*損壞 0、達標 1/);
+  }
+  {
+    const f=fixture(),c=f.context;
+    f.s.inventory=[];
+    const storage={fees:{town:0},items:[{sid:2,itemId:10,qty:1},{sid:3,itemId:10,qty:1},{sid:4,itemId:1,qty:20}]};
+    c.partyApiJson=async path=>path==='/api/storage'?{storage}:f.view();
+    c.partyCommand=async(_,cmd)=>{
+      f.sent.push(cmd);
+      if(cmd.type==='storageWithdraw'){
+        assert.deepEqual(Array.from(cmd.items,x=>[x.sid,x.qty]),[[2,1],[4,1]]);
+        f.s.inventory.push({uid:100,itemId:10,qty:1},{uid:101,itemId:1,qty:1});
+        return {view:f.view()};
+      }
+      assert.equal(cmd.scope,'one');f.s.inventory[0].refine=1;
+      return {view:f.view(),refineTo:{target:1,attempts:1,success:1,broken:0,reached:1,left:0,stop:'done'}};
+    };
+    const opts={id:10,min:0,max:0,target:1,source:'warehouse',mode:'same',stopReached:1};
+    await assert.rejects(c.supplyRun({s:f.s,host:f.host},{...opts,stopBroken:-1},()=>{}),/停手件數/);
+    await c.supplyRun({s:f.s,host:f.host},opts,()=>{});
+    assert.equal(f.sent.length,2);
+  }
+  {
+    const f=fixture(),c=f.context;
+    c.partyCommand=async(_,cmd)=>{
+      f.sent.push(cmd);
+      f.s.inventory=f.s.inventory.filter(x=>x.uid!==cmd.uid);
+      return {view:f.view(),refineTo:{target:1,attempts:1,success:0,broken:1,reached:0,left:0,stop:'done'}};
+    };
+    await c.supplyRun({s:f.s,host:f.host},{source:'backpack',mode:'same',id:10,min:0,max:0,target:1,stopBroken:2},m=>f.messages.push(m));
+    assert.deepEqual(f.sent.map(x=>x.uid),[10,11]);
+    assert.match(f.messages.at(-1),/損壞 2、達標 0/);
+  }
+  console.log('PASS 原生／神工匠停手上限、逐件確認、剩餘件數備料與進度統計');
   // 五把先各升一階；下一輪連爆四把，留下第五把在 +1。另組單件與未選同款均不參與。
   {
     const f=fixture(), c=f.context, inv=f.s.inventory;
